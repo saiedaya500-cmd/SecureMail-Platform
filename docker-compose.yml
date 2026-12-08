@@ -6,7 +6,7 @@ services:
     ports:
       - "5000:5000"
     environment:
-      SECRET_KEY: "securemail-dev-secret"
+      SECRET_KEY: "${SECRET_KEY:?Creez le fichier .env a partir de .env.example}"
     networks:
       - securemail-network
 

@@ -7,5 +7,8 @@ __pycache__/
 # Secrets
 .env
 
+# Local database
+app/securemail.db
+
 # Scan reports
 reports/

@@ -1,0 +1,17 @@
+title = "SecureMail"
+
+[extend]
+useDefault = true
+
+# Les règles par défaut ignorent les clés peu aléatoires, comme "ma-cle-secrete".
+[[rules]]
+id = "hardcoded-secret-key"
+description = "SECRET_KEY écrite en dur"
+regex = '''(?i)secret_key["']?\s*[:=]\s*["']([^"'$\s]{8,})["']'''
+secretGroup = 1
+keywords = ["secret_key"]
+
+# Bibliothèques Python commitées par erreur dans le premier commit.
+[[allowlists]]
+description = "Environnement virtuel Python"
+paths = ['''^\.venv/''']

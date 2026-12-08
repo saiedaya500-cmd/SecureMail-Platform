@@ -1,4 +1,5 @@
 import os
+import secrets
 import sqlite3
 import threading
 import time
@@ -24,9 +25,9 @@ DATABASE = os.path.join(BASE_DIR, "securemail.db")
 
 app = Flask(__name__)
 
-# Pour le développement uniquement.
-# Plus tard, cette valeur sera fournie par une variable d'environnement.
-app.secret_key = os.environ.get("SECRET_KEY", "dev-only-change-me")
+# La clé vient de l'environnement (fichier .env avec Docker Compose).
+# Sans elle, une clé aléatoire est créée : les sessions sont perdues au redémarrage.
+app.secret_key = os.environ.get("SECRET_KEY") or secrets.token_hex(32)
 
 # Protection CSRF : chaque formulaire POST doit contenir un jeton lié à la session.
 app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
