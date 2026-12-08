@@ -30,9 +30,31 @@ jobs:
       - name: Lancer les tests
         run: python -m pytest -v
 
+  sast:
+    name: SAST (Semgrep)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # --error fait échouer le job dès qu'une faille est détectée.
+      - name: Analyser le code
+        run: |
+          mkdir -p reports
+          docker run --rm -v "$PWD:/src" -w /src             semgrep/semgrep:1.188.0@sha256:6b9720fe4840fd9469f9189ce61a8cfa5ff6200c786e7ef5a822c3ec58f880c8             semgrep scan --metrics=off --error             --config p/python --config p/flask --config p/security-audit             --config p/dockerfile --config p/docker-compose --config p/github-actions             --text --json-output=reports/semgrep.json             app Dockerfile docker-compose.yml .github
+
+      - name: Enregistrer le rapport
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: semgrep-report
+          path: reports/semgrep.json
+
   build:
     name: Image Docker
-    needs: test
+    needs: [test, sast]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

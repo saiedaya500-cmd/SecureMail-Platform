@@ -322,7 +322,9 @@ def logout():
 if __name__ == "__main__":
     init_db()
 
-    app.run(
+    # 0.0.0.0 est nécessaire dans Docker : avec 127.0.0.1, l'application
+    # serait inaccessible depuis l'extérieur du conteneur.
+    app.run(  # nosemgrep: python.flask.security.audit.app-run-param-config.avoid_app_run_with_bad_host
         host="0.0.0.0",
         port=5000,
         debug=False,
