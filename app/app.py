@@ -1,3 +1,4 @@
+import logging
 import os
 import secrets
 import sqlite3
@@ -19,11 +20,14 @@ from werkzeug.security import generate_password_hash, check_password_hash
 from prometheus_client import Counter
 from prometheus_flask_exporter import PrometheusMetrics
 
+from observability import TracedConnection, log_event, setup_observability, tracer
+
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-DATABASE = os.path.join(BASE_DIR, "securemail.db")
+DATABASE = os.environ.get("DATABASE_PATH") or os.path.join(BASE_DIR, "securemail.db")
 
 app = Flask(__name__)
+setup_observability(app)
 
 # La clé vient de l'environnement (fichier .env avec Docker Compose).
 # Sans elle, une clé aléatoire est créée : les sessions sont perdues au redémarrage.
@@ -64,6 +68,21 @@ recent_attempts = []
 attempts_lock = threading.Lock()
 
 
+@app.after_request
+def add_security_headers(response):
+    """Ajoute les en-têtes de sécurité signalés par OWASP ZAP."""
+    # Le navigateur ne charge que nos propres fichiers : un script injecté est bloqué.
+    response.headers["Content-Security-Policy"] = (
+        "default-src 'self'; object-src 'none'; base-uri 'none'; "
+        "form-action 'self'; frame-ancestors 'none'"
+    )
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Referrer-Policy"] = "same-origin"
+    response.headers["Permissions-Policy"] = "camera=(), geolocation=(), microphone=()"
+    return response
+
+
 def register_attempt(ip, username):
     """Enregistre la tentative, ou renvoie False si la limite est atteinte.
 
@@ -101,7 +120,7 @@ def clear_attempts(ip, username):
 
 
 def get_db():
-    conn = sqlite3.connect(DATABASE)
+    conn = sqlite3.connect(DATABASE, factory=TracedConnection)
     conn.row_factory = sqlite3.Row
     return conn
 
@@ -186,6 +205,7 @@ def login():
 
         if not register_attempt(request.remote_addr, username):
             login_attempts.labels("blocked").inc()
+            log_event("login_blocked", logging.WARNING, username=username, ip=request.remote_addr)
             error = "Trop de tentatives. Réessayez dans quelques minutes."
 
             return (
@@ -203,13 +223,18 @@ def login():
 
         conn.close()
 
-        if user and check_password_hash(user["password"], password):
+        with tracer.start_as_current_span("verify_password"):
+            valid = user is not None and check_password_hash(user["password"], password)
+
+        if valid:
             clear_attempts(request.remote_addr, username)
             login_attempts.labels("success").inc()
+            log_event("login_success", username=username, ip=request.remote_addr)
             session["user"] = username
             return redirect(url_for("inbox"))
 
         login_attempts.labels("failed").inc()
+        log_event("login_failed", logging.WARNING, username=username, ip=request.remote_addr)
         error = "Nom d'utilisateur ou mot de passe incorrect."
 
         return render_template("login.html", error=error), 401
@@ -322,6 +347,9 @@ def logout():
 
 if __name__ == "__main__":
     init_db()
+
+    # Les requêtes sont déjà enregistrées en JSON par observability.py.
+    logging.getLogger("werkzeug").setLevel(logging.WARNING)
 
     # 0.0.0.0 est nécessaire dans Docker : avec 127.0.0.1, l'application
     # serait inaccessible depuis l'extérieur du conteneur.
