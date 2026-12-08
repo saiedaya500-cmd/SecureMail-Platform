@@ -1,0 +1,9 @@
+global:
+  scrape_interval: 5s
+
+scrape_configs:
+  - job_name: "securemail"
+
+    static_configs:
+      - targets:
+          - "securemail:5000"

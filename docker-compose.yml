@@ -1,0 +1,40 @@
+services:
+
+  securemail:
+    build: .
+    container_name: securemail
+    ports:
+      - "5000:5000"
+    environment:
+      SECRET_KEY: "securemail-dev-secret"
+    networks:
+      - securemail-network
+
+
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: securemail-prometheus
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    depends_on:
+      - securemail
+    networks:
+      - securemail-network
+
+
+  grafana:
+    image: grafana/grafana:latest
+    container_name: securemail-grafana
+    ports:
+      - "3000:3000"
+    depends_on:
+      - prometheus
+    networks:
+      - securemail-network
+
+
+networks:
+  securemail-network:
+    driver: bridge

@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+
+{% block content %}
+
+<div class="mb-3">
+
+    <a
+        href="{{ url_for('inbox') }}"
+        class="btn btn-outline-secondary"
+    >
+        ← Retour
+    </a>
+
+</div>
+
+
+<div class="card border-0 shadow">
+
+    <div class="card-body p-4">
+
+        <h2 class="fw-bold">
+
+            {{ message["subject"] }}
+
+        </h2>
+
+
+        <hr>
+
+
+        <div class="mb-4">
+
+            <p class="mb-1">
+
+                <strong>De :</strong>
+
+                {{ message["sender"] }}
+
+            </p>
+
+
+            <p class="mb-1">
+
+                <strong>À :</strong>
+
+                {{ message["recipient"] }}
+
+            </p>
+
+
+            <p class="mb-1">
+
+                <strong>Date :</strong>
+
+                {{ message["created_at"] }}
+
+            </p>
+
+        </div>
+
+
+        <hr>
+
+
+        <div
+            class="mt-4"
+            style="white-space: pre-wrap;"
+        >{{ message["body"] }}</div>
+
+    </div>
+
+</div>
+
+{% endblock %}

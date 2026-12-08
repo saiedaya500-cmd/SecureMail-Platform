@@ -1,0 +1,126 @@
+{% extends "base.html" %}
+
+{% block content %}
+
+<div class="d-flex justify-content-between align-items-center mb-4">
+
+    <div>
+
+        <h2 class="fw-bold">
+            Boîte de réception
+        </h2>
+
+        <p class="text-muted mb-0">
+            Utilisateur connecté :
+            <strong>{{ username }}</strong>
+        </p>
+
+    </div>
+
+
+    <a
+        href="{{ url_for('compose') }}"
+        class="btn btn-primary"
+    >
+        + Nouveau message
+    </a>
+
+</div>
+
+
+<div class="card border-0 shadow-sm">
+
+    <div class="card-body">
+
+        {% if messages %}
+
+        <div class="table-responsive">
+
+            <table class="table table-hover align-middle">
+
+                <thead>
+
+                    <tr>
+
+                        <th>
+                            Expéditeur
+                        </th>
+
+                        <th>
+                            Sujet
+                        </th>
+
+                        <th>
+                            Date
+                        </th>
+
+                    </tr>
+
+                </thead>
+
+
+                <tbody>
+
+                {% for message in messages %}
+
+                    <tr>
+
+                        <td>
+
+                            {{ message["sender"] }}
+
+                        </td>
+
+
+                        <td>
+
+                            <a
+                                href="{{ url_for('message', message_id=message['id']) }}"
+                                class="text-decoration-none fw-semibold"
+                            >
+
+                                {{ message["subject"] }}
+
+                            </a>
+
+                        </td>
+
+
+                        <td class="text-muted">
+
+                            {{ message["created_at"] }}
+
+                        </td>
+
+                    </tr>
+
+                {% endfor %}
+
+                </tbody>
+
+            </table>
+
+        </div>
+
+
+        {% else %}
+
+        <div class="text-center py-5">
+
+            <h5>
+                Aucun message
+            </h5>
+
+            <p class="text-muted">
+                Votre boîte de réception est vide.
+            </p>
+
+        </div>
+
+        {% endif %}
+
+    </div>
+
+</div>
+
+{% endblock %}

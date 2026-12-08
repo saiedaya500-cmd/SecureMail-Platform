@@ -1,0 +1,120 @@
+{% extends "base.html" %}
+
+{% block content %}
+
+<div class="row justify-content-center">
+
+    <div class="col-lg-8">
+
+        <div class="d-flex justify-content-between align-items-center mb-4">
+
+            <h2 class="fw-bold mb-0">
+                Nouveau message
+            </h2>
+
+            <a
+                href="{{ url_for('inbox') }}"
+                class="btn btn-outline-secondary"
+            >
+                Annuler
+            </a>
+
+        </div>
+
+
+        <div class="card border-0 shadow">
+
+            <div class="card-body p-4">
+
+
+                {% if error %}
+
+                <div class="alert alert-danger">
+
+                    {{ error }}
+
+                </div>
+
+                {% endif %}
+
+
+                <form method="POST">
+
+
+                    <div class="mb-3">
+
+                        <label class="form-label">
+
+                            Destinataire
+
+                        </label>
+
+                        <input
+                            type="text"
+                            name="recipient"
+                            class="form-control"
+                            placeholder="Exemple : aya"
+                            value="aya"
+                            required
+                        >
+
+                    </div>
+
+
+                    <div class="mb-3">
+
+                        <label class="form-label">
+
+                            Sujet
+
+                        </label>
+
+                        <input
+                            type="text"
+                            name="subject"
+                            class="form-control"
+                            placeholder="Sujet du message"
+                            required
+                        >
+
+                    </div>
+
+
+                    <div class="mb-4">
+
+                        <label class="form-label">
+
+                            Message
+
+                        </label>
+
+                        <textarea
+                            name="body"
+                            class="form-control"
+                            rows="9"
+                            placeholder="Écrivez votre message..."
+                            required
+                        ></textarea>
+
+                    </div>
+
+
+                    <button
+                        type="submit"
+                        class="btn btn-primary"
+                    >
+                        Envoyer le message
+                    </button>
+
+
+                </form>
+
+            </div>
+
+        </div>
+
+    </div>
+
+</div>
+
+{% endblock %}
