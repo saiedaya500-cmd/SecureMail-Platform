@@ -13,6 +13,7 @@ from flask import (
     session,
     abort,
 )
+from flask_wtf.csrf import CSRFProtect
 from werkzeug.security import generate_password_hash, check_password_hash
 from prometheus_client import Counter
 from prometheus_flask_exporter import PrometheusMetrics
@@ -26,6 +27,11 @@ app = Flask(__name__)
 # Pour le développement uniquement.
 # Plus tard, cette valeur sera fournie par une variable d'environnement.
 app.secret_key = os.environ.get("SECRET_KEY", "dev-only-change-me")
+
+# Protection CSRF : chaque formulaire POST doit contenir un jeton lié à la session.
+app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+app.config["WTF_CSRF_TIME_LIMIT"] = None  # le jeton reste valable toute la session
+CSRFProtect(app)
 
 # Expose automatiquement /metrics pour Prometheus.
 metrics = PrometheusMetrics(app)

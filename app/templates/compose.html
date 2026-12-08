@@ -8,6 +8,7 @@
 </div>
 
 <form method="POST" class="panel form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     {% if error %}
     <p class="alert" role="alert">{{ error }}</p>
     {% endif %}

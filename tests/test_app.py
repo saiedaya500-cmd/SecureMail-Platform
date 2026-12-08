@@ -1,3 +1,5 @@
+import re
+
 import app as securemail
 import pytest
 
@@ -11,6 +13,8 @@ def client(tmp_path, monkeypatch):
     """Client HTTP avec une base temporaire : la vraie base n'est jamais modifiée."""
     monkeypatch.setattr(securemail, "DATABASE", str(tmp_path / "test.db"))
     monkeypatch.setattr(securemail, "recent_attempts", [])
+    # Les tests CSRF réactivent cette protection.
+    monkeypatch.setitem(securemail.app.config, "WTF_CSRF_ENABLED", False)
     securemail.init_db()
     return securemail.app.test_client()
 
@@ -131,6 +135,35 @@ def test_message_content_is_escaped(logged_in):
         page = logged_in.get(path).text
         assert "<script>alert(1)" not in page
         assert "&lt;script&gt;alert(1)" in page
+
+
+def csrf_token(client, path):
+    return re.search(r'name="csrf_token" value="([^"]+)"', client.get(path).text)[1]
+
+
+def test_login_without_csrf_token_is_rejected(client, monkeypatch):
+    monkeypatch.setitem(securemail.app.config, "WTF_CSRF_ENABLED", True)
+    assert try_login(client, password=PASSWORD).status_code == 400
+    assert client.get("/inbox").status_code == 302
+
+
+def test_message_requires_valid_csrf_token(logged_in, monkeypatch):
+    monkeypatch.setitem(securemail.app.config, "WTF_CSRF_ENABLED", True)
+    data = {"recipient": USER, "subject": "Jeton", "body": "test"}
+
+    assert logged_in.post("/compose", data=data).status_code == 400
+    assert logged_in.post("/compose", data={**data, "csrf_token": "faux"}).status_code == 400
+    assert "Jeton" not in logged_in.get("/inbox").text
+
+    data["csrf_token"] = csrf_token(logged_in, "/compose")
+    assert logged_in.post("/compose", data=data).status_code == 302
+    assert "Jeton" in logged_in.get("/inbox").text
+
+
+def test_login_form_contains_valid_csrf_token(client, monkeypatch):
+    monkeypatch.setitem(securemail.app.config, "WTF_CSRF_ENABLED", True)
+    data = {"username": USER, "password": PASSWORD, "csrf_token": csrf_token(client, "/login")}
+    assert client.post("/login", data=data).status_code == 302
 
 
 def test_metrics_are_exposed(client):
