@@ -76,10 +76,12 @@ jobs:
           path: reports/gitleaks.json
 
   build:
-    name: Image Docker
+    name: Image Docker + SCA (Trivy)
     needs: [test, sast, secrets]
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
+    env:
+      TRIVY_IMAGE: ghcr.io/aquasecurity/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -97,4 +99,21 @@ jobs:
 
       - name: Afficher les logs en cas d'échec
         if: failure()
-        run: docker logs securemail-ci
+        run: docker logs securemail-ci || true
+
+      # Rapport complet : toutes les vulnérabilités, même sans correctif.
+      - name: Analyser les dépendances et l'image
+        run: |
+          mkdir -p reports
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock             -v trivy-cache:/root/.cache "$TRIVY_IMAGE"             image --quiet --scanners vuln --format json "securemail:$GITHUB_SHA"             > reports/trivy.json
+
+      - name: Enregistrer le rapport
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: trivy-report
+          path: reports/trivy.json
+
+      # Règle de blocage : gravité HIGH ou CRITICAL avec un correctif disponible.
+      - name: Bloquer les vulnérabilités graves corrigeables
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock             -v trivy-cache:/root/.cache "$TRIVY_IMAGE"             image --quiet --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed             --exit-code 1 "securemail:$GITHUB_SHA"
