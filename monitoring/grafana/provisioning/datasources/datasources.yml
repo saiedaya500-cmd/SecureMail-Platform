@@ -1,0 +1,36 @@
+apiVersion: 1
+
+datasources:
+  - name: prometheus
+    uid: prometheus
+    type: prometheus
+    url: http://prometheus:9090
+    isDefault: true
+    jsonData:
+      # Les requêtes utilisent ainsi des fenêtres d'au moins une minute.
+      timeInterval: 15s
+
+  - name: loki
+    uid: loki
+    type: loki
+    url: http://loki:3100
+    jsonData:
+      # Transforme le trace_id d'un log en lien vers la trace.
+      derivedFields:
+        - name: trace
+          matcherRegex: '"trace_id": "(\w+)"'
+          datasourceUid: tempo
+          url: $${__value.raw}
+          urlDisplayLabel: Voir la trace
+
+  - name: tempo
+    uid: tempo
+    type: tempo
+    url: http://tempo:3200
+    jsonData:
+      tracesToLogsV2:
+        datasourceUid: loki
+        spanStartTimeShift: -1m
+        spanEndTimeShift: 1m
+        customQuery: true
+        query: '{container="securemail"} |= "$${__trace.traceId}"'

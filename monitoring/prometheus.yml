@@ -11,3 +11,10 @@ scrape_configs:
     static_configs:
       - targets:
           - "cadvisor:8080"
+
+  # Résultats des scans de sécurité, envoyés par security/scan.py.
+  - job_name: "security"
+    honor_labels: true
+    static_configs:
+      - targets:
+          - "pushgateway:9091"

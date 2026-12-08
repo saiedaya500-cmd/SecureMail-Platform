@@ -1,0 +1,145 @@
+apiVersion: 1
+
+groups:
+  - orgId: 1
+    name: SecureMail
+    folder: SecureMail
+    interval: 10s
+    rules:
+      - uid: app-down
+        title: SecureMail est arrêté
+        condition: B
+        for: 20s
+        noDataState: Alerting
+        execErrState: Error
+        labels:
+          severity: critical
+        annotations:
+          summary: Prometheus ne peut plus joindre SecureMail.
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            relativeTimeRange: {from: 300, to: 0}
+            model:
+              refId: A
+              instant: true
+              expr: up{job="securemail"}
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: {type: lt, params: [1]}
+
+      # Le minimum de 0,5 requête/s évite une alerte pour une seule page introuvable.
+      - uid: http-errors
+        title: Taux d'erreurs HTTP élevé
+        condition: B
+        for: 20s
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: warning
+        annotations:
+          summary: Plus de 20 % des requêtes renvoient une erreur 4xx ou 5xx.
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            relativeTimeRange: {from: 300, to: 0}
+            model:
+              refId: A
+              instant: true
+              expr: >-
+                (sum(rate(flask_http_request_total{job="securemail", status=~"4..|5.."}[1m])) or vector(0))
+                / clamp_min(sum(rate(flask_http_request_total{job="securemail"}[1m])) or vector(0), 0.5) * 100
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: {type: gt, params: [20]}
+
+      - uid: brute-force
+        title: Brute force détecté
+        condition: B
+        for: 0s
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: critical
+        annotations:
+          summary: Plus de 5 connexions ont été bloquées en 2 minutes.
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            relativeTimeRange: {from: 300, to: 0}
+            model:
+              refId: A
+              instant: true
+              expr: sum(increase(securemail_login_attempts_total{job="securemail", result="blocked"}[2m]))
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: {type: gt, params: [5]}
+
+      - uid: cpu-high
+        title: CPU de SecureMail élevé
+        condition: B
+        for: 20s
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: warning
+        annotations:
+          summary: SecureMail utilise plus de 60 % d'un cœur.
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            relativeTimeRange: {from: 300, to: 0}
+            model:
+              refId: A
+              instant: true
+              expr: sum(rate(container_cpu_usage_seconds_total{job="cadvisor", name="securemail"}[1m])) * 100
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: {type: gt, params: [60]}
+
+      - uid: memory-high
+        title: Mémoire de SecureMail élevée
+        condition: B
+        for: 1m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: warning
+        annotations:
+          summary: SecureMail utilise plus de 300 MiB de mémoire.
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            relativeTimeRange: {from: 300, to: 0}
+            model:
+              refId: A
+              instant: true
+              expr: sum(container_memory_working_set_bytes{job="cadvisor", name="securemail"}) / 1024 / 1024
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: {type: gt, params: [300]}
