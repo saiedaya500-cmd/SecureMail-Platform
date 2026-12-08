@@ -1,5 +1,7 @@
 import os
 import sqlite3
+import threading
+import time
 from datetime import datetime
 
 from flask import (
@@ -12,6 +14,7 @@ from flask import (
     abort,
 )
 from werkzeug.security import generate_password_hash, check_password_hash
+from prometheus_client import Counter
 from prometheus_flask_exporter import PrometheusMetrics
 
 
@@ -32,6 +35,62 @@ metrics.info(
     "Informations sur l'application SecureMail",
     version="1.0.0",
 )
+
+login_attempts = Counter(
+    "securemail_login_attempts_total",
+    "Tentatives de connexion par résultat",
+    ["result"],
+)
+
+# Les séries existent dès le démarrage, même sans tentative.
+for result in ("success", "failed", "blocked"):
+    login_attempts.labels(result)
+
+
+# Protection contre le brute force.
+LOGIN_WINDOW = 300  # secondes
+MAX_ATTEMPTS_PER_ACCOUNT = 5  # même adresse IP et même utilisateur
+MAX_ATTEMPTS_PER_IP = 20  # même adresse IP, tous utilisateurs confondus
+
+# Conservé en mémoire : remis à zéro au redémarrage de l'application.
+recent_attempts = []
+attempts_lock = threading.Lock()
+
+
+def register_attempt(ip, username):
+    """Enregistre la tentative, ou renvoie False si la limite est atteinte.
+
+    Le contrôle et l'enregistrement se font sous le même verrou, avant la
+    vérification du mot de passe : des requêtes simultanées ne peuvent pas
+    dépasser la limite.
+    """
+    now = time.monotonic()
+
+    with attempts_lock:
+        recent_attempts[:] = [
+            attempt for attempt in recent_attempts
+            if now - attempt[0] < LOGIN_WINDOW
+        ]
+
+        from_ip = [a for a in recent_attempts if a[1] == ip]
+        on_account = [a for a in from_ip if a[2] == username]
+
+        if (
+            len(from_ip) >= MAX_ATTEMPTS_PER_IP
+            or len(on_account) >= MAX_ATTEMPTS_PER_ACCOUNT
+        ):
+            return False
+
+        recent_attempts.append((now, ip, username))
+        return True
+
+
+def clear_attempts(ip, username):
+    """Oublie les échecs d'un compte après une connexion réussie."""
+    with attempts_lock:
+        recent_attempts[:] = [
+            a for a in recent_attempts if a[1:] != (ip, username)
+        ]
 
 
 def get_db():
@@ -118,6 +177,16 @@ def login():
         username = request.form.get("username", "").strip()
         password = request.form.get("password", "")
 
+        if not register_attempt(request.remote_addr, username):
+            login_attempts.labels("blocked").inc()
+            error = "Trop de tentatives. Réessayez dans quelques minutes."
+
+            return (
+                render_template("login.html", error=error),
+                429,
+                {"Retry-After": str(LOGIN_WINDOW)},
+            )
+
         conn = get_db()
 
         user = conn.execute(
@@ -128,10 +197,15 @@ def login():
         conn.close()
 
         if user and check_password_hash(user["password"], password):
+            clear_attempts(request.remote_addr, username)
+            login_attempts.labels("success").inc()
             session["user"] = username
             return redirect(url_for("inbox"))
 
+        login_attempts.labels("failed").inc()
         error = "Nom d'utilisateur ou mot de passe incorrect."
+
+        return render_template("login.html", error=error), 401
 
     return render_template("login.html", error=error)
 

@@ -10,6 +10,7 @@ PASSWORD = "SecureMail123!"  # compte de démonstration créé par init_db()
 def client(tmp_path, monkeypatch):
     """Client HTTP avec une base temporaire : la vraie base n'est jamais modifiée."""
     monkeypatch.setattr(securemail, "DATABASE", str(tmp_path / "test.db"))
+    monkeypatch.setattr(securemail, "recent_attempts", [])
     securemail.init_db()
     return securemail.app.test_client()
 
@@ -48,6 +49,7 @@ def test_login_opens_inbox(logged_in):
 
 def test_wrong_password_is_rejected(client):
     response = client.post("/login", data={"username": USER, "password": "faux"})
+    assert response.status_code == 401
     assert "incorrect" in response.text
     assert client.get("/inbox").status_code == 302
 
@@ -55,6 +57,43 @@ def test_wrong_password_is_rejected(client):
 def test_login_resists_sql_injection(client):
     client.post("/login", data={"username": "aya' OR '1'='1' --", "password": "x"})
     assert client.get("/inbox").status_code == 302
+
+
+def try_login(client, username=USER, password="faux"):
+    return client.post("/login", data={"username": username, "password": password})
+
+
+def test_brute_force_is_blocked(client):
+    for _ in range(securemail.MAX_ATTEMPTS_PER_ACCOUNT):
+        assert try_login(client).status_code == 401
+
+    # Une fois le compte bloqué, même le bon mot de passe est refusé.
+    response = try_login(client, password=PASSWORD)
+    assert response.status_code == 429
+    assert "Retry-After" in response.headers
+    assert client.get("/inbox").status_code == 302
+
+
+def test_many_usernames_from_one_ip_are_blocked(client):
+    for number in range(securemail.MAX_ATTEMPTS_PER_IP):
+        assert try_login(client, username=f"user{number}").status_code == 401
+
+    assert try_login(client, username="encore-un").status_code == 429
+
+
+def test_login_works_again_after_the_window(client, monkeypatch):
+    for _ in range(securemail.MAX_ATTEMPTS_PER_ACCOUNT + 1):
+        try_login(client)
+
+    monkeypatch.setattr(securemail, "LOGIN_WINDOW", 0)
+    assert try_login(client, password=PASSWORD).status_code == 302
+
+
+def test_successful_login_resets_failures(client):
+    for _ in range(2):
+        for _ in range(securemail.MAX_ATTEMPTS_PER_ACCOUNT - 1):
+            assert try_login(client).status_code == 401
+        assert try_login(client, password=PASSWORD).status_code == 302
 
 
 def test_logout_closes_session(logged_in):
