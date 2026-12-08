@@ -1,0 +1,3 @@
+# Ancienne SECRET_KEY de démonstration, visible dans le premier commit.
+# Elle est remplacée par une clé aléatoire dans .env et n'est plus utilisée.
+b62e216f48a67b120fc7d55ad65cf737b4aaa140:docker-compose.yml:hardcoded-secret-key:9

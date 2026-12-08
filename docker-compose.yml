@@ -6,7 +6,7 @@ services:
     ports:
       - "5000:5000"
     environment:
-      SECRET_KEY: "securemail-dev-secret"
+      SECRET_KEY: "${SECRET_KEY:?Creez le fichier .env a partir de .env.example}"
     networks:
       - securemail-network
 
@@ -31,6 +31,20 @@ services:
       - "3000:3000"
     depends_on:
       - prometheus
+    networks:
+      - securemail-network
+
+
+  cadvisor:
+    image: gcr.io/cadvisor/cadvisor:latest
+    container_name: securemail-cadvisor
+    ports:
+      - "8080:8080"
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker/:/var/lib/docker:ro
     networks:
       - securemail-network
 

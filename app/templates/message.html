@@ -1,74 +1,32 @@
 {% extends "base.html" %}
 
+{% block title %}{{ message["subject"] }}{% endblock %}
+
 {% block content %}
-
-<div class="mb-3">
-
-    <a
-        href="{{ url_for('inbox') }}"
-        class="btn btn-outline-secondary"
-    >
-        ← Retour
+{% set subject = message["subject"] %}
+<div class="page-head">
+    <a class="btn" href="{{ url_for('inbox') }}">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>
+        Retour
     </a>
-
+    <a class="btn btn-primary" href="{{ url_for('compose', to=message['sender'], subject=subject if subject.lower().startswith('re:') else 'Re: ' ~ subject) }}">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7 4 12l5 5"/><path d="M4 12h10a6 6 0 0 1 6 6"/></svg>
+        Répondre
+    </a>
 </div>
 
+<article class="panel message">
+    <h1>{{ subject }}</h1>
 
-<div class="card border-0 shadow">
-
-    <div class="card-body p-4">
-
-        <h2 class="fw-bold">
-
-            {{ message["subject"] }}
-
-        </h2>
-
-
-        <hr>
-
-
-        <div class="mb-4">
-
-            <p class="mb-1">
-
-                <strong>De :</strong>
-
-                {{ message["sender"] }}
-
-            </p>
-
-
-            <p class="mb-1">
-
-                <strong>À :</strong>
-
-                {{ message["recipient"] }}
-
-            </p>
-
-
-            <p class="mb-1">
-
-                <strong>Date :</strong>
-
-                {{ message["created_at"] }}
-
-            </p>
-
+    <div class="message-meta">
+        <div class="avatar" aria-hidden="true">{{ message["sender"][0] }}</div>
+        <div>
+            <strong>{{ message["sender"] }}</strong><br>
+            <span class="muted">À : {{ message["recipient"] }}</span>
         </div>
-
-
-        <hr>
-
-
-        <div
-            class="mt-4"
-            style="white-space: pre-wrap;"
-        >{{ message["body"] }}</div>
-
+        <time class="muted" datetime="{{ message['created_at'] }}">{{ message["created_at"][:16] }}</time>
     </div>
 
-</div>
-
+    <div class="message-body">{{ message["body"] }}</div>
+</article>
 {% endblock %}
