@@ -35,6 +35,20 @@ services:
       - securemail-network
 
 
+  cadvisor:
+    image: gcr.io/cadvisor/cadvisor:latest
+    container_name: securemail-cadvisor
+    ports:
+      - "8080:8080"
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker/:/var/lib/docker:ro
+    networks:
+      - securemail-network
+
+
 networks:
   securemail-network:
     driver: bridge

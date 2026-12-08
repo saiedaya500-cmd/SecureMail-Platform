@@ -3,7 +3,11 @@ global:
 
 scrape_configs:
   - job_name: "securemail"
-
     static_configs:
       - targets:
           - "securemail:5000"
+
+  - job_name: "cadvisor"
+    static_configs:
+      - targets:
+          - "cadvisor:8080"

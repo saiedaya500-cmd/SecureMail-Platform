@@ -1,0 +1,102 @@
+import app as securemail
+import pytest
+
+
+USER = "aya"
+PASSWORD = "SecureMail123!"  # compte de démonstration créé par init_db()
+
+
+@pytest.fixture
+def client(tmp_path, monkeypatch):
+    """Client HTTP avec une base temporaire : la vraie base n'est jamais modifiée."""
+    monkeypatch.setattr(securemail, "DATABASE", str(tmp_path / "test.db"))
+    securemail.init_db()
+    return securemail.app.test_client()
+
+
+@pytest.fixture
+def logged_in(client):
+    response = client.post("/login", data={"username": USER, "password": PASSWORD})
+    assert response.status_code == 302
+    return client
+
+
+def add_message(recipient, subject):
+    conn = securemail.get_db()
+    cursor = conn.execute(
+        "INSERT INTO messages (sender, recipient, subject, body, created_at) "
+        "VALUES (?, ?, ?, ?, ?)",
+        ("test", recipient, subject, "contenu", "2026-01-01 10:00:00"),
+    )
+    conn.commit()
+    conn.close()
+    return cursor.lastrowid
+
+
+@pytest.mark.parametrize("path", ["/", "/inbox", "/message/1", "/compose"])
+def test_pages_require_login(client, path):
+    response = client.get(path)
+    assert response.status_code == 302
+    assert response.location == "/login"
+
+
+def test_login_opens_inbox(logged_in):
+    response = logged_in.get("/inbox")
+    assert response.status_code == 200
+    assert "Bienvenue sur SecureMail" in response.text
+
+
+def test_wrong_password_is_rejected(client):
+    response = client.post("/login", data={"username": USER, "password": "faux"})
+    assert "incorrect" in response.text
+    assert client.get("/inbox").status_code == 302
+
+
+def test_login_resists_sql_injection(client):
+    client.post("/login", data={"username": "aya' OR '1'='1' --", "password": "x"})
+    assert client.get("/inbox").status_code == 302
+
+
+def test_logout_closes_session(logged_in):
+    logged_in.get("/logout")
+    assert logged_in.get("/inbox").status_code == 302
+
+
+def test_sent_message_is_received(logged_in):
+    response = logged_in.post(
+        "/compose",
+        data={"recipient": USER, "subject": "Bonjour", "body": "Premier test"},
+    )
+    assert response.status_code == 302
+    assert "Bonjour" in logged_in.get("/inbox").text
+
+
+def test_incomplete_message_is_not_saved(logged_in):
+    response = logged_in.post(
+        "/compose",
+        data={"recipient": USER, "subject": "Brouillon", "body": " "},
+    )
+    assert "obligatoires" in response.text
+    assert "Brouillon" not in logged_in.get("/inbox").text
+
+
+def test_message_of_another_user_is_hidden(logged_in):
+    message_id = add_message("autre", "Confidentiel")
+    assert logged_in.get(f"/message/{message_id}").status_code == 404
+    assert "Confidentiel" not in logged_in.get("/inbox").text
+
+
+def test_message_content_is_escaped(logged_in):
+    message_id = add_message(USER, "<script>alert(1)</script>")
+    for path in ("/inbox", f"/message/{message_id}"):
+        page = logged_in.get(path).text
+        assert "<script>alert(1)" not in page
+        assert "&lt;script&gt;alert(1)" in page
+
+
+def test_metrics_are_exposed(client):
+    client.get("/login")
+    response = client.get("/metrics")
+    assert response.status_code == 200
+    assert "flask_http_request_total" in response.text
+    assert "securemail_info" in response.text
