@@ -411,9 +411,25 @@ def folder_counts(user):
 
 @app.context_processor
 def inject_layout():
+    # Les compteurs du menu sont chargés par /api/summary (static/layout.js) :
+    # le HTML d'une page ne dépend ainsi que de sa propre requête, ce qui évite
+    # les faux positifs des scanners DAST qui comparent deux réponses.
     if "user" not in session or request.endpoint == "login":
         return {}
-    return {"counts": folder_counts(session["user"]), "status": system_status()}
+    return {"status": system_status()}
+
+
+@app.route("/api/summary")
+def api_summary():
+    if login_required():
+        return {"error": "non connecté"}, 401
+
+    status = system_status()
+    return {
+        "counts": folder_counts(session["user"]),
+        "status": {"ok": status["ok"], "label": status["label"]},
+        "security_alerts": security_alerts(),
+    }
 
 
 @app.template_filter("short_date")
@@ -524,6 +540,7 @@ def inbox():
         "inbox.html",
         messages=messages,
         username=session["user"],
+        counts=folder_counts(session["user"]),
         alerts=security_alerts(),
     )
 

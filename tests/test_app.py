@@ -337,3 +337,19 @@ def test_status_is_degraded_when_prometheus_is_unreachable(monkeypatch):
 def test_new_pages_are_counted_in_metrics(logged_in):
     logged_in.get("/sent")
     assert 'path="/sent"' in logged_in.get("/metrics").text
+
+
+def test_summary_api_returns_folder_counts(client):
+    assert client.get("/api/summary").status_code == 401
+    try_login(client, password=PASSWORD)
+    data = client.get("/api/summary").get_json()
+    assert data["counts"]["inbox"] == len([m for m in securemail.DEMO_MESSAGES if m[1] == USER]) + 1
+    assert data["counts"]["drafts"] == 1
+    assert data["status"]["label"] == "System Operational"
+
+
+def test_compose_page_does_not_depend_on_mailbox_state(logged_in):
+    # Les scanners DAST comparent deux réponses : elles doivent être identiques.
+    before = logged_in.get("/compose?subject=Test").text
+    add_message(USER, "Nouveau")
+    assert logged_in.get("/compose?subject=Test").text == before
