@@ -11,7 +11,7 @@
     "cadvisor"
   ],
   "schemaVersion": 39,
-  "version": 1,
+  "version": 2,
   "editable": true,
   "graphTooltip": 1,
   "timezone": "browser",
@@ -27,24 +27,7 @@
     "list": []
   },
   "templating": {
-    "list": [
-      {
-        "name": "datasource",
-        "label": "Data source",
-        "type": "datasource",
-        "query": "prometheus",
-        "regex": "",
-        "hide": 0,
-        "refresh": 1,
-        "multi": false,
-        "includeAll": false,
-        "options": [],
-        "current": {
-          "text": "prometheus",
-          "value": "prometheus"
-        }
-      }
-    ]
+    "list": []
   },
   "panels": [
     {
@@ -54,7 +37,7 @@
       "description": "Whether Prometheus can scrape the SecureMail /metrics endpoint.",
       "datasource": {
         "type": "prometheus",
-        "uid": "${datasource}"
+        "uid": "prometheus"
       },
       "gridPos": {
         "h": 5,
@@ -66,7 +49,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "${datasource}"
+            "uid": "prometheus"
           },
           "editorMode": "code",
           "expr": "up{job=\"securemail\"}",
@@ -139,7 +122,7 @@
       "description": "All HTTP requests handled by SecureMail (/metrics scrapes excluded). Cumulative since the application last started.",
       "datasource": {
         "type": "prometheus",
-        "uid": "${datasource}"
+        "uid": "prometheus"
       },
       "gridPos": {
         "h": 5,
@@ -151,7 +134,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "${datasource}"
+            "uid": "prometheus"
           },
           "editorMode": "code",
           "expr": "sum(flask_http_request_total{job=\"securemail\"}) or vector(0)",
@@ -207,7 +190,7 @@
       "description": "Average request throughput over the last minute.",
       "datasource": {
         "type": "prometheus",
-        "uid": "${datasource}"
+        "uid": "prometheus"
       },
       "gridPos": {
         "h": 5,
@@ -219,7 +202,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "${datasource}"
+            "uid": "prometheus"
           },
           "editorMode": "code",
           "expr": "sum(rate(flask_http_request_total{job=\"securemail\"}[1m])) or vector(0)",
@@ -275,7 +258,7 @@
       "description": "Total request duration divided by request count. Cumulative since the application last started.",
       "datasource": {
         "type": "prometheus",
-        "uid": "${datasource}"
+        "uid": "prometheus"
       },
       "gridPos": {
         "h": 5,
@@ -287,7 +270,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "${datasource}"
+            "uid": "prometheus"
           },
           "editorMode": "code",
           "expr": "sum(flask_http_request_duration_seconds_sum{job=\"securemail\"}) / sum(flask_http_request_duration_seconds_count{job=\"securemail\"})",
@@ -343,7 +326,7 @@
       "description": "Client errors, such as 404 Not Found. Cumulative since the application last started.",
       "datasource": {
         "type": "prometheus",
-        "uid": "${datasource}"
+        "uid": "prometheus"
       },
       "gridPos": {
         "h": 5,
@@ -355,7 +338,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "${datasource}"
+            "uid": "prometheus"
           },
           "editorMode": "code",
           "expr": "sum(flask_http_request_total{job=\"securemail\", status=~\"4..\"}) or vector(0)",
@@ -415,7 +398,7 @@
       "description": "Server errors, such as 500 Internal Server Error. Cumulative since the application last started.",
       "datasource": {
         "type": "prometheus",
-        "uid": "${datasource}"
+        "uid": "prometheus"
       },
       "gridPos": {
         "h": 5,
@@ -427,7 +410,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "${datasource}"
+            "uid": "prometheus"
           },
           "editorMode": "code",
           "expr": "sum(flask_http_request_total{job=\"securemail\", status=~\"5..\"}) or vector(0)",
@@ -487,7 +470,7 @@
       "description": "Requests per second, grouped by HTTP status class.",
       "datasource": {
         "type": "prometheus",
-        "uid": "${datasource}"
+        "uid": "prometheus"
       },
       "gridPos": {
         "h": 11,
@@ -499,7 +482,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "${datasource}"
+            "uid": "prometheus"
           },
           "editorMode": "code",
           "expr": "sum(rate(flask_http_request_total{job=\"securemail\", status=~\"[23]..\"}[$__rate_interval])) or vector(0)",
@@ -511,7 +494,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "${datasource}"
+            "uid": "prometheus"
           },
           "editorMode": "code",
           "expr": "sum(rate(flask_http_request_total{job=\"securemail\", status=~\"4..\"}[$__rate_interval])) or vector(0)",
@@ -523,7 +506,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "${datasource}"
+            "uid": "prometheus"
           },
           "editorMode": "code",
           "expr": "sum(rate(flask_http_request_total{job=\"securemail\", status=~\"5..\"}[$__rate_interval])) or vector(0)",
@@ -627,7 +610,7 @@
       "description": "Average and 95th-percentile latency. The p95 is estimated from histogram buckets. Gaps mean no requests were received.",
       "datasource": {
         "type": "prometheus",
-        "uid": "${datasource}"
+        "uid": "prometheus"
       },
       "gridPos": {
         "h": 11,
@@ -639,7 +622,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "${datasource}"
+            "uid": "prometheus"
           },
           "editorMode": "code",
           "expr": "sum(rate(flask_http_request_duration_seconds_sum{job=\"securemail\"}[$__rate_interval])) / sum(rate(flask_http_request_duration_seconds_count{job=\"securemail\"}[$__rate_interval]))",
@@ -651,7 +634,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "${datasource}"
+            "uid": "prometheus"
           },
           "editorMode": "code",
           "expr": "histogram_quantile(0.95, sum by (le) (rate(flask_http_request_duration_seconds_bucket{job=\"securemail\"}[$__rate_interval])))",
@@ -740,7 +723,7 @@
       "description": "CPU used by the main SecureMail containers, from cAdvisor. 100% equals one full CPU core.",
       "datasource": {
         "type": "prometheus",
-        "uid": "${datasource}"
+        "uid": "prometheus"
       },
       "gridPos": {
         "h": 11,
@@ -752,7 +735,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "${datasource}"
+            "uid": "prometheus"
           },
           "editorMode": "code",
           "expr": "sum by (name) (rate(container_cpu_usage_seconds_total{job=\"cadvisor\", name=~\"securemail|securemail-(prometheus|grafana|cadvisor)\"}[$__rate_interval])) * 100",
@@ -871,7 +854,7 @@
       "description": "Working-set memory of the main SecureMail containers, from cAdvisor (excludes inactive file cache).",
       "datasource": {
         "type": "prometheus",
-        "uid": "${datasource}"
+        "uid": "prometheus"
       },
       "gridPos": {
         "h": 11,
@@ -883,7 +866,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "${datasource}"
+            "uid": "prometheus"
           },
           "editorMode": "code",
           "expr": "sum by (name) (container_memory_working_set_bytes{job=\"cadvisor\", name=~\"securemail|securemail-(prometheus|grafana|cadvisor)\"})",
@@ -1002,7 +985,7 @@
       "description": "Login attempts by result. A rise in failed or blocked attempts can indicate a brute-force attack.",
       "datasource": {
         "type": "prometheus",
-        "uid": "${datasource}"
+        "uid": "prometheus"
       },
       "gridPos": {
         "h": 10,
@@ -1014,7 +997,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "${datasource}"
+            "uid": "prometheus"
           },
           "editorMode": "code",
           "expr": "sum(rate(securemail_login_attempts_total{job=\"securemail\", result=\"success\"}[$__rate_interval])) * 60",
@@ -1026,7 +1009,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "${datasource}"
+            "uid": "prometheus"
           },
           "editorMode": "code",
           "expr": "sum(rate(securemail_login_attempts_total{job=\"securemail\", result=\"failed\"}[$__rate_interval])) * 60",
@@ -1038,7 +1021,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "${datasource}"
+            "uid": "prometheus"
           },
           "editorMode": "code",
           "expr": "sum(rate(securemail_login_attempts_total{job=\"securemail\", result=\"blocked\"}[$__rate_interval])) * 60",
