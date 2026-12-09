@@ -38,7 +38,9 @@ def add_message(recipient, subject):
     return cursor.lastrowid
 
 
-@pytest.mark.parametrize("path", ["/", "/inbox", "/message/1", "/compose"])
+@pytest.mark.parametrize(
+    "path", ["/", "/inbox", "/message/1", "/compose", "/sent", "/drafts", "/trash", "/monitoring"]
+)
 def test_pages_require_login(client, path):
     response = client.get(path)
     assert response.status_code == 302
@@ -117,10 +119,10 @@ def test_sent_message_is_received(logged_in):
 def test_incomplete_message_is_not_saved(logged_in):
     response = logged_in.post(
         "/compose",
-        data={"recipient": USER, "subject": "Brouillon", "body": " "},
+        data={"recipient": USER, "subject": "Incomplet", "body": " "},
     )
     assert "obligatoires" in response.text
-    assert "Brouillon" not in logged_in.get("/inbox").text
+    assert "Incomplet" not in logged_in.get("/inbox").text
 
 
 def test_message_of_another_user_is_hidden(logged_in):
@@ -180,3 +182,158 @@ def test_metrics_are_exposed(client):
     assert response.status_code == 200
     assert "flask_http_request_total" in response.text
     assert "securemail_info" in response.text
+
+
+def add_message_from(sender, recipient, subject):
+    conn = securemail.get_db()
+    cursor = conn.execute(
+        "INSERT INTO messages (sender, recipient, subject, body, created_at) "
+        "VALUES (?, ?, ?, ?, ?)",
+        (sender, recipient, subject, "contenu", "2026-01-01 10:00:00"),
+    )
+    conn.commit()
+    conn.close()
+    return cursor.lastrowid
+
+
+def is_read(message_id):
+    conn = securemail.get_db()
+    value = conn.execute("SELECT is_read FROM messages WHERE id = ?", (message_id,)).fetchone()[0]
+    conn.close()
+    return value
+
+
+@pytest.mark.parametrize("path", ["/inbox", "/sent", "/drafts", "/trash", "/monitoring"])
+def test_webmail_pages_render(logged_in, path):
+    page = logged_in.get(path)
+    assert page.status_code == 200
+    for label in ("Réception", "Envoyés", "Brouillons", "Corbeille", "Monitoring", "Déconnexion"):
+        assert label in page.text
+    assert "System Operational" in page.text
+
+
+def test_demo_data_is_seeded_once(client):
+    securemail.init_db()
+    conn = securemail.get_db()
+    count = conn.execute("SELECT COUNT(*) FROM messages").fetchone()[0]
+    conn.close()
+    assert count == len(securemail.DEMO_MESSAGES) + 1
+
+
+def test_inbox_shows_summary_and_unread(logged_in):
+    page = logged_in.get("/inbox").text
+    assert "Messages reçus" in page and "Non lus" in page
+    assert "Alertes sécurité" in page and "État système" in page
+    assert 'class="mail unread"' in page
+
+
+def test_opening_a_message_marks_it_read(logged_in):
+    message_id = add_message(USER, "Lecture")
+    assert is_read(message_id) == 0
+    assert logged_in.get(f"/message/{message_id}").status_code == 200
+    assert is_read(message_id) == 1
+
+    assert logged_in.post(f"/message/{message_id}/unread").status_code == 302
+    assert is_read(message_id) == 0
+
+
+def test_sent_folder_lists_sent_messages(logged_in):
+    response = logged_in.post(
+        "/compose", data={"recipient": "sami", "subject": "Envoi sortant", "body": "texte"}
+    )
+    assert response.location == "/sent"
+    assert "Envoi sortant" in logged_in.get("/sent").text
+    assert "Envoi sortant" not in logged_in.get("/inbox").text
+
+    # L'expéditeur peut ouvrir son message envoyé.
+    message_id = add_message_from(USER, "sami", "Copie envoyée")
+    assert logged_in.get(f"/message/{message_id}").status_code == 200
+
+
+def test_draft_can_be_saved_edited_and_sent(logged_in):
+    response = logged_in.post(
+        "/compose", data={"recipient": "", "subject": "Mon projet", "body": "", "action": "draft"}
+    )
+    assert response.location == "/drafts"
+    assert "Mon projet" in logged_in.get("/drafts").text
+
+    conn = securemail.get_db()
+    draft_id = conn.execute("SELECT id FROM drafts WHERE subject = 'Mon projet'").fetchone()[0]
+    conn.close()
+
+    assert "Mon projet" in logged_in.get(f"/compose?draft={draft_id}").text
+
+    logged_in.post("/compose", data={
+        "draft": draft_id, "recipient": USER, "subject": "Mon projet", "body": "fini",
+    })
+    assert "Mon projet" not in logged_in.get("/drafts").text
+    assert "Mon projet" in logged_in.get("/inbox").text
+
+
+def test_empty_draft_is_refused(logged_in):
+    response = logged_in.post("/compose", data={"action": "draft"})
+    assert "vide" in response.text
+
+
+def test_draft_can_be_deleted(logged_in):
+    conn = securemail.get_db()
+    draft_id = conn.execute("SELECT id FROM drafts WHERE owner = ?", (USER,)).fetchone()[0]
+    conn.close()
+    assert logged_in.post(f"/drafts/{draft_id}/delete").status_code == 302
+    assert logged_in.post(f"/drafts/{draft_id}/delete").status_code == 404
+
+
+def test_message_goes_to_trash_and_back(logged_in):
+    message_id = add_message(USER, "A jeter")
+
+    assert logged_in.post(f"/message/{message_id}/delete").status_code == 302
+    assert "A jeter" not in logged_in.get("/inbox").text
+    assert "A jeter" in logged_in.get("/trash").text
+
+    assert logged_in.post(f"/message/{message_id}/restore").status_code == 302
+    assert "A jeter" in logged_in.get("/inbox").text
+    assert "A jeter" not in logged_in.get("/trash").text
+
+
+def test_purged_message_disappears(logged_in):
+    message_id = add_message(USER, "Definitif")
+    # Suppression définitive possible seulement depuis la corbeille.
+    assert logged_in.post(f"/message/{message_id}/purge").status_code == 404
+    logged_in.post(f"/message/{message_id}/delete")
+    assert logged_in.post(f"/message/{message_id}/purge").status_code == 302
+    assert "Definitif" not in logged_in.get("/trash").text
+    assert logged_in.get(f"/message/{message_id}").status_code == 404
+
+
+def test_cannot_change_message_of_another_user(logged_in):
+    message_id = add_message_from("autre", "quelquun", "Prive")
+    for action in ("delete", "restore", "purge", "unread"):
+        assert logged_in.post(f"/message/{message_id}/{action}").status_code == 404
+
+
+def test_delete_requires_csrf_token(logged_in, monkeypatch):
+    message_id = add_message(USER, "Protege")
+    monkeypatch.setitem(securemail.app.config, "WTF_CSRF_ENABLED", True)
+    assert logged_in.post(f"/message/{message_id}/delete").status_code == 400
+    assert "Protege" in logged_in.get("/inbox").text
+
+
+def test_monitoring_portal_links(logged_in):
+    page = logged_in.get("/monitoring").text
+    for name in ("Application Monitoring", "Logs &amp; Traces", "Security Dashboard", "Prometheus", "Mailpit"):
+        assert name in page
+    assert "/d/securemail-app-monitoring" in page
+
+
+def test_status_is_degraded_when_prometheus_is_unreachable(monkeypatch):
+    monkeypatch.setattr(securemail, "PROMETHEUS_URL", "http://127.0.0.1:9")
+    monkeypatch.setitem(securemail.status_cache, "value", None)
+    status = securemail.system_status()
+    assert not status["ok"]
+    assert "Prometheus" in status["problems"]
+    monkeypatch.setitem(securemail.status_cache, "value", None)
+
+
+def test_new_pages_are_counted_in_metrics(logged_in):
+    logged_in.get("/sent")
+    assert 'path="/sent"' in logged_in.get("/metrics").text

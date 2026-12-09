@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+
+{% block title %}Monitoring{% endblock %}
+
+
+{% block content %}
+<div class="page-head">
+    <div>
+        <h1>Monitoring & sécurité</h1>
+        <p class="muted">Accès aux outils d'observabilité de la plateforme SecureMail.</p>
+    </div>
+    <a class="btn" href="/metrics" target="_blank" rel="noopener">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>
+        Voir /metrics
+    </a>
+</div>
+
+<section class="cards" aria-label="État">
+    <div class="card">
+        <span class="card-label">État système</span>
+        <strong class="card-value {{ 'ok' if status.ok else 'warn' }}">{{ "Opérationnel" if status.ok else "Dégradé" }}</strong>
+    </div>
+    <div class="card">
+        <span class="card-label">Base de données</span>
+        <strong class="card-value {{ 'ok' if status.database else 'warn' }}">{{ "Disponible" if status.database else "Erreur" }}</strong>
+    </div>
+    <div class="card">
+        <span class="card-label">Cibles Prometheus actives</span>
+        <strong class="card-value">
+            {% if status.targets is not none %}{{ status.targets.values()|select|list|length }} / {{ status.targets|length }}{% else %}—{% endif %}
+        </strong>
+    </div>
+    <div class="card">
+        <span class="card-label">Connexions refusées</span>
+        <strong class="card-value{% if alerts %} warn{% endif %}">{{ alerts }}</strong>
+    </div>
+</section>
+
+<ul class="tools">
+    {% for tool in tools %}
+    {% set state = status.targets.get(tool.job) if tool.job and status.targets is not none else none %}
+    <li class="panel tool">
+        <div class="tool-head">
+            <span class="tool-icon"><svg viewBox="0 0 24 24" aria-hidden="true">
+                {%- if tool.icon == "chart" %}<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>
+                {%- elif tool.icon == "logs" %}<path d="M4 6h16M4 12h10M4 18h13"/>
+                {%- elif tool.icon == "shield" %}<path d="M12 2 4 5v6c0 5 3.4 9 8 11 4.6-2 8-6 8-11V5z"/><path d="m9 12 2 2 4-4"/>
+                {%- elif tool.icon == "target" %}<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/>
+                {%- else %}<path d="M3 5h18v14H3z"/><path d="m3 7 9 6 9-6"/>{% endif -%}
+            </svg></span>
+            <h2>{{ tool.name }}</h2>
+            {% if state is not none %}
+            <span class="pill {{ 'pill-ok' if state else 'pill-bad' }}">{{ "En ligne" if state else "Hors ligne" }}</span>
+            {% endif %}
+        </div>
+        <p class="muted">{{ tool.description }}</p>
+        {# URL fixée côté serveur (variables d'environnement, http/https vérifié dans app.py) #}
+        <a class="btn btn-primary" href="{{ tool.url }}" target="_blank" rel="noopener"> {#- nosemgrep: generic.html-templates.security.var-in-href.var-in-href #}
+            Ouvrir
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v6H4V6h6"/></svg>
+        </a>
+    </li>
+    {% endfor %}
+</ul>
+{% endblock %}

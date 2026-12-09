@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+
+{% block title %}Brouillons{% endblock %}
+
+{% block content %}
+<div class="page-head">
+    <div>
+        <h1>Brouillons</h1>
+        <p class="muted">{{ drafts|length }} brouillon{{ "s" if drafts|length > 1 }}</p>
+    </div>
+</div>
+
+<div class="panel">
+    {% if drafts %}
+    <ul class="mail-list">
+        {% for draft in drafts %}
+        <li class="draft-row">
+            <a class="mail" href="{{ url_for('compose', draft=draft['id']) }}">
+                <span class="avatar" aria-hidden="true">{{ (draft["recipient"] or "?")[0] }}</span>
+                <span class="sender"><span class="muted">À :</span> {{ draft["recipient"] or "(sans destinataire)" }}</span>
+                <span class="summary">
+                    <span class="subject">{{ draft["subject"] or "(sans sujet)" }}</span>
+                    <span class="preview">{{ draft["body"]|truncate(140) }}</span>
+                </span>
+                <time datetime="{{ draft['updated_at'] }}" title="{{ draft['updated_at']|long_date }}">{{ draft["updated_at"]|short_date }}</time>
+            </a>
+            <form method="POST" action="{{ url_for('delete_draft', draft_id=draft['id']) }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button type="submit" class="icon-btn" title="Supprimer le brouillon" aria-label="Supprimer le brouillon">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>
+                </button>
+            </form>
+        </li>
+        {% endfor %}
+    </ul>
+    {% else %}
+    <div class="empty">
+        <strong>Aucun brouillon</strong>
+        <p>Utilisez « Enregistrer le brouillon » dans un nouveau message.</p>
+        <a class="btn" href="{{ url_for('compose') }}">Écrire un message</a>
+    </div>
+    {% endif %}
+</div>
+{% endblock %}

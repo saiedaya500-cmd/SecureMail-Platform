@@ -4,33 +4,41 @@
 
 {% block content %}
 <div class="page-head">
-    <h1>Nouveau message</h1>
+    <div>
+        <h1>{{ "Modifier le brouillon" if draft_id else "Nouveau message" }}</h1>
+        <p class="muted">Envoyé depuis {{ session["user"] }} · protégé par jeton CSRF</p>
+    </div>
 </div>
 
-<form method="POST" class="panel form">
+<form method="POST" class="panel form" action="{{ url_for('compose') }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    {% if draft_id %}<input type="hidden" name="draft" value="{{ draft_id }}">{% endif %}
     {% if error %}
     <p class="alert" role="alert">{{ error }}</p>
     {% endif %}
 
-    <div class="field">
-        <label for="recipient">Destinataire</label>
-        <input id="recipient" type="text" name="recipient" placeholder="Exemple : aya" value="{{ request.form.get('recipient', request.args.get('to', '')) }}" autocapitalize="none" required>
+    <div class="field-row">
+        <label for="recipient">À</label>
+        <input id="recipient" type="text" name="recipient" placeholder="Exemple : aya" value="{{ fields.recipient }}" autocapitalize="none" required>
     </div>
 
-    <div class="field">
+    <div class="field-row">
         <label for="subject">Sujet</label>
-        <input id="subject" type="text" name="subject" value="{{ request.form.get('subject', request.args.get('subject', '')) }}" required>
+        <input id="subject" type="text" name="subject" placeholder="Objet du message" value="{{ fields.subject }}" required>
     </div>
 
     <div class="field">
-        <label for="body">Message</label>
-        <textarea id="body" name="body" required>{{ request.form.get("body", "") }}</textarea>
+        <label for="body" class="visually-hidden">Message</label>
+        <textarea id="body" name="body" placeholder="Écrivez votre message…" required>{{ fields.body }}</textarea>
     </div>
 
     <div class="actions">
-        <button type="submit" class="btn btn-primary">Envoyer le message</button>
-        <a class="btn" href="{{ url_for('inbox') }}">Annuler</a>
+        <button type="submit" name="action" value="send" class="btn btn-primary">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 11 18-8-8 18-2-8z"/><path d="m11 13 10-10"/></svg>
+            Envoyer
+        </button>
+        <button type="submit" name="action" value="draft" class="btn" formnovalidate>Enregistrer le brouillon</button>
+        <a class="btn btn-quiet" href="{{ url_for('drafts' if draft_id else 'inbox') }}">Annuler</a>
     </div>
 </form>
 {% endblock %}

@@ -1,10 +1,13 @@
+import json
 import logging
 import os
 import secrets
 import sqlite3
 import threading
 import time
-from datetime import datetime
+import urllib.parse
+import urllib.request
+from datetime import datetime, timedelta
 
 from flask import (
     Flask,
@@ -14,10 +17,11 @@ from flask import (
     url_for,
     session,
     abort,
+    flash,
 )
 from flask_wtf.csrf import CSRFProtect
 from werkzeug.security import generate_password_hash, check_password_hash
-from prometheus_client import Counter
+from prometheus_client import REGISTRY, Counter
 from prometheus_flask_exporter import PrometheusMetrics
 
 from observability import TracedConnection, log_event, setup_observability, tracer
@@ -125,6 +129,98 @@ def get_db():
     return conn
 
 
+def now_text(delta=timedelta()):
+    return (datetime.now() - delta).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def add_column(conn, table, column, definition):
+    """Ajoute une colonne à une base existante (migration sans perte de données)."""
+    columns = [row["name"] for row in conn.execute(f"PRAGMA table_info({table})")]
+    if column not in columns:
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")  # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query, python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query -- noms fixes dans le code, aucune donnée utilisateur
+
+
+# Messages de démonstration : (expéditeur, destinataire, sujet, corps, ancienneté, lu).
+DEMO_MESSAGES = [
+    (
+        "securite@securemail.local", "aya",
+        "Rapport hebdomadaire de sécurité",
+        "Bonjour Aya,\n\nLe pipeline DevSecOps s'est exécuté avec succès cette semaine.\n"
+        "- Semgrep : aucune vulnérabilité bloquante\n- Gitleaks : aucun secret détecté\n"
+        "- Trivy : image conforme à la politique\n- OWASP ZAP : aucune alerte élevée\n\n"
+        "Le Security Gate a autorisé le déploiement.\n\nL'équipe Sécurité",
+        timedelta(minutes=25), 0,
+    ),
+    (
+        "grafana@securemail.local", "aya",
+        "[Résolu] Tentatives de brute force détectées",
+        "L'alerte « Brute force » est repassée à l'état normal.\n\n"
+        "Le limiteur de connexions a bloqué les tentatives répétées (HTTP 429). "
+        "Les événements login_blocked sont consultables dans Loki.",
+        timedelta(hours=2), 0,
+    ),
+    (
+        "sami.benali@securemail.local", "aya",
+        "Réunion de suivi du projet",
+        "Salut Aya,\n\nOn se retrouve jeudi à 10h pour faire le point sur la démonstration "
+        "(pipeline, monitoring et tests de charge).\n\nPeux-tu préparer les captures des dashboards ?\n\nSami",
+        timedelta(hours=5), 0,
+    ),
+    (
+        "ci@securemail.local", "aya",
+        "Pipeline CI : build réussi sur platform-completion",
+        "Tous les jobs sont au vert : tests, SAST, secrets, build, Security Gate et DAST.\n"
+        "Durée totale : 11 min 42 s.",
+        timedelta(days=1, hours=1), 1,
+    ),
+    (
+        "encadrant@securemail.local", "aya",
+        "Retour sur le rapport intermédiaire",
+        "Bonjour Aya,\n\nBon travail sur l'architecture. Pensez à détailler la politique du "
+        "Security Gate et les seuils d'alerte dans la version finale.\n\nCordialement",
+        timedelta(days=2, hours=3), 1,
+    ),
+    (
+        "aya", "encadrant@securemail.local",
+        "Planning de la soutenance",
+        "Bonjour,\n\nVoici le déroulé prévu : présentation de l'architecture, démonstration du "
+        "pipeline bloquant une vulnérabilité, puis monitoring en direct.\n\nCordialement,\nAya",
+        timedelta(days=1, hours=4), 1,
+    ),
+    (
+        "aya", "sami.benali@securemail.local",
+        "Résultats du test de charge k6",
+        "Salut Sami,\n\nLe test k6 a envoyé plus de 11 000 requêtes : 0 % d'erreurs et un p95 "
+        "de 109 ms. Les graphiques sont dans Grafana.\n\nAya",
+        timedelta(days=3), 1,
+    ),
+]
+
+
+def seed_demo_data(conn):
+    """Ajoute une seule fois des messages réalistes pour la démonstration."""
+    done = conn.execute("SELECT value FROM meta WHERE key = 'demo_v2'").fetchone()
+    if done is not None:
+        return
+
+    for sender, recipient, subject, body, age, is_read in DEMO_MESSAGES:
+        conn.execute(
+            "INSERT INTO messages (sender, recipient, subject, body, created_at, is_read) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (sender, recipient, subject, body, now_text(age), is_read),
+        )
+
+    conn.execute(
+        "INSERT INTO drafts (owner, recipient, subject, body, updated_at) VALUES (?, ?, ?, ?, ?)",
+        (
+            "aya", "equipe@securemail.local", "Checklist avant la démonstration",
+            "- Lancer docker compose\n- Vérifier Grafana\n- Préparer la branche de démo",
+            now_text(timedelta(hours=1)),
+        ),
+    )
+    conn.execute("INSERT INTO meta (key, value) VALUES ('demo_v2', ?)", (now_text(),))
+
+
 def init_db():
     conn = get_db()
 
@@ -153,6 +249,25 @@ def init_db():
         """
     )
 
+    # Colonnes du webmail : lu / non lu, corbeille (0 = visible, 1 = corbeille, 2 = supprimé).
+    add_column(conn, "messages", "is_read", "INTEGER NOT NULL DEFAULT 0")
+    add_column(conn, "messages", "recipient_deleted", "INTEGER NOT NULL DEFAULT 0")
+    add_column(conn, "messages", "sender_deleted", "INTEGER NOT NULL DEFAULT 0")
+
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS drafts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            owner TEXT NOT NULL,
+            recipient TEXT NOT NULL,
+            subject TEXT NOT NULL,
+            body TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+        """
+    )
+    conn.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+
     # Création du compte de démonstration.
     existing_user = conn.execute(
         "SELECT id FROM users WHERE username = ?",
@@ -179,12 +294,156 @@ def init_db():
                 "aya",
                 "Bienvenue sur SecureMail",
                 "Votre plateforme SecureMail fonctionne correctement.",
-                datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                now_text(timedelta(days=4)),
             ),
         )
 
+    seed_demo_data(conn)
+
     conn.commit()
     conn.close()
+
+
+# --- État du système -------------------------------------------------------
+
+PROMETHEUS_URL = os.environ.get("PROMETHEUS_URL", "")
+STATUS_CACHE_SECONDS = 15
+status_cache = {"time": 0.0, "value": None}
+status_lock = threading.Lock()
+
+def public_url(name, default):
+    """Lien ouvert par le navigateur : seulement http(s), sinon valeur par défaut."""
+    value = os.environ.get(name, default)
+    return value if value.startswith(("http://", "https://")) else default
+
+
+GRAFANA_PUBLIC_URL = public_url("GRAFANA_PUBLIC_URL", "http://localhost:3000")
+PROMETHEUS_PUBLIC_URL = public_url("PROMETHEUS_PUBLIC_URL", "http://localhost:9090")
+MAILPIT_PUBLIC_URL = public_url("MAILPIT_PUBLIC_URL", "http://localhost:8026")
+
+
+def prometheus_targets():
+    """Renvoie {job: True/False} d'après la métrique « up », ou None si indisponible."""
+    if not PROMETHEUS_URL.startswith(("http://", "https://")):
+        return None
+
+    url = PROMETHEUS_URL.rstrip("/") + "/api/v1/query?" + urllib.parse.urlencode({"query": "up"})
+    try:
+        # URL fixée par l'administrateur (variable d'environnement), jamais par l'utilisateur.
+        with urllib.request.urlopen(url, timeout=1.5) as response:  # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected
+            data = json.load(response)
+    except (OSError, ValueError):
+        return None
+
+    jobs = {}
+    for result in data.get("data", {}).get("result", []):
+        job = result["metric"].get("job", "?")
+        jobs[job] = jobs.get(job, True) and result["value"][1] == "1"
+    return jobs
+
+
+def system_status():
+    """État global : base de données + cibles Prometheus (mis en cache 15 s)."""
+    with status_lock:
+        if status_cache["value"] and time.monotonic() - status_cache["time"] < STATUS_CACHE_SECONDS:
+            return status_cache["value"]
+
+    try:
+        conn = get_db()
+        conn.execute("SELECT 1").fetchone()
+        conn.close()
+        database_ok = True
+    except sqlite3.Error:
+        database_ok = False
+
+    targets = prometheus_targets()
+    problems = []
+    if not database_ok:
+        problems.append("base de données")
+    if PROMETHEUS_URL and targets is None:
+        problems.append("Prometheus")
+    if targets:
+        problems += [job for job, up in targets.items() if not up]
+
+    value = {
+        "ok": not problems,
+        "label": "System Operational" if not problems else "Dégradé",
+        "problems": problems,
+        "database": database_ok,
+        "targets": targets,
+    }
+    with status_lock:
+        status_cache.update(time=time.monotonic(), value=value)
+    return value
+
+
+def security_alerts():
+    """Connexions refusées ou bloquées depuis le démarrage (compteur Prometheus)."""
+    total = 0
+    for result in ("failed", "blocked"):
+        total += REGISTRY.get_sample_value(
+            "securemail_login_attempts_total", {"result": result}
+        ) or 0
+    return int(total)
+
+
+def folder_counts(user):
+    conn = get_db()
+    counts = conn.execute(
+        """
+        SELECT
+            (SELECT COUNT(*) FROM messages
+             WHERE recipient = :u AND recipient_deleted = 0) AS inbox,
+            (SELECT COUNT(*) FROM messages
+             WHERE recipient = :u AND recipient_deleted = 0 AND is_read = 0) AS unread,
+            (SELECT COUNT(*) FROM messages
+             WHERE sender = :u AND sender_deleted = 0) AS sent,
+            (SELECT COUNT(*) FROM drafts WHERE owner = :u) AS drafts,
+            (SELECT COUNT(*) FROM messages
+             WHERE (recipient = :u AND recipient_deleted = 1)
+                OR (sender = :u AND sender_deleted = 1)) AS trash
+        """,
+        {"u": user},
+    ).fetchone()
+    conn.close()
+    return dict(counts)
+
+
+@app.context_processor
+def inject_layout():
+    if "user" not in session or request.endpoint == "login":
+        return {}
+    return {"counts": folder_counts(session["user"]), "status": system_status()}
+
+
+@app.template_filter("short_date")
+def short_date(value):
+    """« 14:32 » aujourd'hui, « Hier », sinon « 12 déc. »."""
+    try:
+        date = datetime.strptime(value[:19], "%Y-%m-%d %H:%M:%S")
+    except (TypeError, ValueError):
+        return value
+    today = datetime.now().date()
+    if date.date() == today:
+        return date.strftime("%H:%M")
+    if date.date() == today - timedelta(days=1):
+        return "Hier"
+    months = ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.",
+              "août", "sept.", "oct.", "nov.", "déc."]
+    return f"{date.day} {months[date.month - 1]}"
+
+
+@app.template_filter("long_date")
+def long_date(value):
+    try:
+        date = datetime.strptime(value[:19], "%Y-%m-%d %H:%M:%S")
+    except (TypeError, ValueError):
+        return value
+    return date.strftime("%d/%m/%Y à %H:%M")
+
+
+def login_required():
+    return "user" not in session
 
 
 @app.route("/")
@@ -244,7 +503,7 @@ def login():
 
 @app.route("/inbox")
 def inbox():
-    if "user" not in session:
+    if login_required():
         return redirect(url_for("login"))
 
     conn = get_db()
@@ -253,8 +512,8 @@ def inbox():
         """
         SELECT *
         FROM messages
-        WHERE recipient = ?
-        ORDER BY id DESC
+        WHERE recipient = ? AND recipient_deleted = 0
+        ORDER BY created_at DESC, id DESC
         """,
         (session["user"],),
     ).fetchall()
@@ -265,77 +524,357 @@ def inbox():
         "inbox.html",
         messages=messages,
         username=session["user"],
+        alerts=security_alerts(),
     )
+
+
+@app.route("/sent")
+def sent():
+    if login_required():
+        return redirect(url_for("login"))
+
+    conn = get_db()
+    messages = conn.execute(
+        """
+        SELECT * FROM messages
+        WHERE sender = ? AND sender_deleted = 0
+        ORDER BY created_at DESC, id DESC
+        """,
+        (session["user"],),
+    ).fetchall()
+    conn.close()
+
+    return render_template(
+        "folder.html",
+        messages=messages,
+        folder="sent",
+        title="Messages envoyés",
+        empty="Aucun message envoyé.",
+    )
+
+
+@app.route("/trash")
+def trash():
+    if login_required():
+        return redirect(url_for("login"))
+
+    conn = get_db()
+    messages = conn.execute(
+        """
+        SELECT * FROM messages
+        WHERE (recipient = :u AND recipient_deleted = 1)
+           OR (sender = :u AND sender_deleted = 1)
+        ORDER BY created_at DESC, id DESC
+        """,
+        {"u": session["user"]},
+    ).fetchall()
+    conn.close()
+
+    return render_template(
+        "folder.html",
+        messages=messages,
+        folder="trash",
+        title="Corbeille",
+        empty="La corbeille est vide.",
+    )
+
+
+@app.route("/drafts")
+def drafts():
+    if login_required():
+        return redirect(url_for("login"))
+
+    conn = get_db()
+    items = conn.execute(
+        "SELECT * FROM drafts WHERE owner = ? ORDER BY updated_at DESC, id DESC",
+        (session["user"],),
+    ).fetchall()
+    conn.close()
+
+    return render_template("drafts.html", drafts=items)
+
+
+@app.route("/drafts/<int:draft_id>/delete", methods=["POST"])
+def delete_draft(draft_id):
+    if login_required():
+        return redirect(url_for("login"))
+
+    conn = get_db()
+    deleted = conn.execute(
+        "DELETE FROM drafts WHERE id = ? AND owner = ?",
+        (draft_id, session["user"]),
+    ).rowcount
+    conn.commit()
+    conn.close()
+
+    if not deleted:
+        abort(404)
+
+    log_event("draft_deleted", username=session["user"])
+    flash("Brouillon supprimé.")
+    return redirect(url_for("drafts"))
+
+
+def find_message(conn, message_id):
+    """Message visible par l'utilisateur, en tant que destinataire ou expéditeur."""
+    return conn.execute(
+        """
+        SELECT * FROM messages
+        WHERE id = :id
+          AND ((recipient = :u AND recipient_deleted < 2)
+            OR (sender = :u AND sender_deleted < 2))
+        """,
+        {"id": message_id, "u": session["user"]},
+    ).fetchone()
 
 
 @app.route("/message/<int:message_id>")
 def message(message_id):
-    if "user" not in session:
+    if login_required():
         return redirect(url_for("login"))
 
     conn = get_db()
+    msg = find_message(conn, message_id)
 
-    msg = conn.execute(
-        """
-        SELECT *
-        FROM messages
-        WHERE id = ? AND recipient = ?
-        """,
-        (message_id, session["user"]),
-    ).fetchone()
+    if msg is not None and msg["recipient"] == session["user"] and not msg["is_read"]:
+        conn.execute("UPDATE messages SET is_read = 1 WHERE id = ?", (message_id,))
+        conn.commit()
 
     conn.close()
 
     if msg is None:
         abort(404)
 
+    user = session["user"]
+    in_trash = (
+        (msg["recipient"] == user and msg["recipient_deleted"] == 1)
+        or (msg["sender"] == user and msg["sender_deleted"] == 1)
+    )
+
     return render_template(
         "message.html",
         message=msg,
+        in_trash=in_trash,
+        is_recipient=msg["recipient"] == user,
     )
+
+
+def set_message_state(message_id, value, allowed):
+    """Change l'état « corbeille » d'un message pour l'utilisateur connecté.
+
+    allowed : états de départ acceptés (évite par exemple de restaurer
+    un message définitivement supprimé).
+    """
+    user = session["user"]
+    conn = get_db()
+    msg = find_message(conn, message_id)
+
+    if msg is None:
+        conn.close()
+        abort(404)
+
+    changed = False
+    if msg["recipient"] == user and msg["recipient_deleted"] in allowed:
+        conn.execute("UPDATE messages SET recipient_deleted = ? WHERE id = ?", (value, message_id))
+        changed = True
+    if msg["sender"] == user and msg["sender_deleted"] in allowed:
+        conn.execute("UPDATE messages SET sender_deleted = ? WHERE id = ?", (value, message_id))
+        changed = True
+
+    conn.commit()
+    conn.close()
+
+    if not changed:
+        abort(404)
+
+
+@app.route("/message/<int:message_id>/delete", methods=["POST"])
+def delete_message(message_id):
+    if login_required():
+        return redirect(url_for("login"))
+
+    set_message_state(message_id, 1, allowed=(0,))
+    log_event("message_trashed", username=session["user"], message_id=message_id)
+    flash("Message déplacé dans la corbeille.")
+    return redirect(url_for("inbox"))
+
+
+@app.route("/message/<int:message_id>/restore", methods=["POST"])
+def restore_message(message_id):
+    if login_required():
+        return redirect(url_for("login"))
+
+    set_message_state(message_id, 0, allowed=(1,))
+    log_event("message_restored", username=session["user"], message_id=message_id)
+    flash("Message restauré.")
+    return redirect(url_for("trash"))
+
+
+@app.route("/message/<int:message_id>/purge", methods=["POST"])
+def purge_message(message_id):
+    if login_required():
+        return redirect(url_for("login"))
+
+    set_message_state(message_id, 2, allowed=(1,))
+    log_event("message_purged", username=session["user"], message_id=message_id)
+    flash("Message supprimé définitivement.")
+    return redirect(url_for("trash"))
+
+
+@app.route("/message/<int:message_id>/unread", methods=["POST"])
+def mark_unread(message_id):
+    if login_required():
+        return redirect(url_for("login"))
+
+    conn = get_db()
+    changed = conn.execute(
+        "UPDATE messages SET is_read = 0 WHERE id = ? AND recipient = ? AND recipient_deleted = 0",
+        (message_id, session["user"]),
+    ).rowcount
+    conn.commit()
+    conn.close()
+
+    if not changed:
+        abort(404)
+
+    flash("Message marqué comme non lu.")
+    return redirect(url_for("inbox"))
 
 
 @app.route("/compose", methods=["GET", "POST"])
 def compose():
-    if "user" not in session:
+    if login_required():
         return redirect(url_for("login"))
 
     error = None
+    user = session["user"]
+    draft_id = request.values.get("draft", type=int)
+    fields = {
+        "recipient": request.args.get("to", ""),
+        "subject": request.args.get("subject", ""),
+        "body": "",
+    }
+
+    if draft_id and request.method == "GET":
+        conn = get_db()
+        draft = conn.execute(
+            "SELECT * FROM drafts WHERE id = ? AND owner = ?",
+            (draft_id, user),
+        ).fetchone()
+        conn.close()
+        if draft is None:
+            abort(404)
+        fields = {key: draft[key] for key in fields}
 
     if request.method == "POST":
-        recipient = request.form.get("recipient", "").strip()
-        subject = request.form.get("subject", "").strip()
-        body = request.form.get("body", "").strip()
+        fields = {key: request.form.get(key, "").strip() for key in fields}
+        action = request.form.get("action", "send")
+        conn = get_db()
 
-        if not recipient or not subject or not body:
+        if action == "draft":
+            if not any(fields.values()):
+                error = "Le brouillon est vide."
+            else:
+                values = (fields["recipient"], fields["subject"], fields["body"], now_text())
+                updated = 0
+                if draft_id:
+                    updated = conn.execute(
+                        "UPDATE drafts SET recipient = ?, subject = ?, body = ?, updated_at = ? "
+                        "WHERE id = ? AND owner = ?",
+                        (*values, draft_id, user),
+                    ).rowcount
+                if not updated:
+                    conn.execute(
+                        "INSERT INTO drafts (recipient, subject, body, updated_at, owner) "
+                        "VALUES (?, ?, ?, ?, ?)",
+                        (*values, user),
+                    )
+                conn.commit()
+                conn.close()
+                log_event("draft_saved", username=user)
+                flash("Brouillon enregistré.")
+                return redirect(url_for("drafts"))
+
+        elif not all(fields.values()):
             error = "Tous les champs sont obligatoires."
 
         else:
-            conn = get_db()
-
             conn.execute(
                 """
                 INSERT INTO messages
                 (sender, recipient, subject, body, created_at)
                 VALUES (?, ?, ?, ?, ?)
                 """,
-                (
-                    session["user"],
-                    recipient,
-                    subject,
-                    body,
-                    datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                ),
+                (user, fields["recipient"], fields["subject"], fields["body"], now_text()),
             )
+            if draft_id:
+                conn.execute("DELETE FROM drafts WHERE id = ? AND owner = ?", (draft_id, user))
 
             conn.commit()
             conn.close()
 
-            return redirect(url_for("inbox"))
+            log_event("message_sent", username=user)
+            flash("Message envoyé.")
+            return redirect(url_for("sent"))
+
+        conn.close()
 
     return render_template(
         "compose.html",
         error=error,
+        fields=fields,
+        draft_id=draft_id,
+    )
+
+
+@app.route("/monitoring")
+def monitoring():
+    if login_required():
+        return redirect(url_for("login"))
+
+    grafana = GRAFANA_PUBLIC_URL.rstrip("/")
+    tools = [
+        {
+            "name": "Application Monitoring",
+            "description": "Trafic HTTP, latence p95, erreurs 4xx/5xx, CPU et mémoire du conteneur.",
+            "url": f"{grafana}/d/securemail-app-monitoring",
+            "job": "securemail",
+            "icon": "chart",
+        },
+        {
+            "name": "Logs & Traces",
+            "description": "Journaux JSON dans Loki et traces OpenTelemetry dans Tempo, reliés par trace_id.",
+            "url": f"{grafana}/d/securemail-logs-traces",
+            "job": None,
+            "icon": "logs",
+        },
+        {
+            "name": "Security Dashboard",
+            "description": "Résultats du Security Gate, scans Semgrep, Gitleaks, Trivy et ZAP, connexions bloquées.",
+            "url": f"{grafana}/d/securemail-security",
+            "job": "security",
+            "icon": "shield",
+        },
+        {
+            "name": "Prometheus",
+            "description": "Cibles collectées, requêtes PromQL et état des exporters (SecureMail, cAdvisor).",
+            "url": f"{PROMETHEUS_PUBLIC_URL.rstrip('/')}/targets",
+            "job": "cadvisor",
+            "icon": "target",
+        },
+        {
+            "name": "Mailpit",
+            "description": "Boîte de test qui reçoit les e-mails d'alerte envoyés par Grafana.",
+            "url": MAILPIT_PUBLIC_URL,
+            "job": None,
+            "icon": "mail",
+        },
+    ]
+
+    return render_template(
+        "monitoring.html",
+        tools=tools,
+        alerts=security_alerts(),
     )
 
 

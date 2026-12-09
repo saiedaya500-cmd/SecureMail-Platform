@@ -9,6 +9,8 @@ services:
       SECRET_KEY: "${SECRET_KEY:?Creez le fichier .env a partir de .env.example}"
       OTEL_SERVICE_NAME: securemail
       OTEL_EXPORTER_OTLP_ENDPOINT: http://tempo:4318
+      # État « System Operational » de l'interface (requête PromQL « up »).
+      PROMETHEUS_URL: http://prometheus:9090
     volumes:
       - securemail-data:/data
     mem_limit: 512m
