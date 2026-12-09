@@ -99,7 +99,7 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: SecureMail utilise plus de 60 % d'un cœur.
+          summary: SecureMail utilise plus de 30 % d'un cœur.
         data:
           - refId: A
             datasourceUid: prometheus
@@ -115,7 +115,7 @@ groups:
               type: threshold
               expression: A
               conditions:
-                - evaluator: {type: gt, params: [60]}
+                - evaluator: {type: gt, params: [30]}
 
       - uid: memory-high
         title: Mémoire de SecureMail élevée
