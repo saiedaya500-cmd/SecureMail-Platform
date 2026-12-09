@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% from "_mail_list.html" import mail_list with context %}
+
+{% block title %}{{ title }}{% endblock %}
+
+{% block content %}
+<div class="page-head">
+    <div>
+        <h1>{{ title }}</h1>
+        <p class="muted">
+            {{ messages|length }} message{{ "s" if messages|length > 1 }}
+            {% if folder == "trash" and messages %} · ouvrez un message pour le restaurer ou le supprimer définitivement{% endif %}
+        </p>
+    </div>
+
+    {% if messages %}
+    <input id="search" class="search" type="search" placeholder="Rechercher" aria-label="Rechercher">
+    {% endif %}
+</div>
+
+<div class="panel">
+    {% if messages %}
+    {{ mail_list(messages, folder) }}
+    {% else %}
+    <div class="empty">
+        <strong>Rien ici</strong>
+        <p>{{ empty }}</p>
+        <a class="btn" href="{{ url_for('inbox') }}">Retour à la réception</a>
+    </div>
+    {% endif %}
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='inbox.js') }}"></script>
+{% endblock %}

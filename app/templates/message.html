@@ -4,28 +4,57 @@
 
 {% block content %}
 {% set subject = message["subject"] %}
-<div class="page-head">
-    <a class="btn" href="{{ url_for('inbox') }}">
+{% set back = "trash" if in_trash else ("inbox" if is_recipient else "sent") %}
+<div class="page-head toolbar">
+    <a class="btn" href="{{ url_for(back) }}">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>
         Retour
     </a>
-    <a class="btn btn-primary" href="{{ url_for('compose', to=message['sender'], subject=subject if subject.lower().startswith('re:') else 'Re: ' ~ subject) }}">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7 4 12l5 5"/><path d="M4 12h10a6 6 0 0 1 6 6"/></svg>
-        Répondre
-    </a>
+
+    <div class="actions">
+        {% if in_trash %}
+        <form method="POST" action="{{ url_for('restore_message', message_id=message['id']) }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button type="submit" class="btn">Restaurer</button>
+        </form>
+        <form method="POST" action="{{ url_for('purge_message', message_id=message['id']) }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button type="submit" class="btn btn-danger">Supprimer définitivement</button>
+        </form>
+        {% else %}
+        <a class="btn btn-primary" href="{{ url_for('compose', to=message['recipient'] if not is_recipient else message['sender'], subject=subject if subject.lower().startswith('re:') else 'Re: ' ~ subject) }}">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7 4 12l5 5"/><path d="M4 12h10a6 6 0 0 1 6 6"/></svg>
+            Répondre
+        </a>
+        {% if is_recipient %}
+        <form method="POST" action="{{ url_for('mark_unread', message_id=message['id']) }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button type="submit" class="btn">Marquer non lu</button>
+        </form>
+        {% endif %}
+        <form method="POST" action="{{ url_for('delete_message', message_id=message['id']) }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button type="submit" class="btn btn-danger-quiet">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>
+                Supprimer
+            </button>
+        </form>
+        {% endif %}
+    </div>
 </div>
 
 <article class="panel message">
+    {% if in_trash %}<p class="tag">Dans la corbeille</p>{% endif %}
     <h1>{{ subject }}</h1>
 
-    <div class="message-meta">
-        <div class="avatar" aria-hidden="true">{{ message["sender"][0] }}</div>
-        <div>
-            <strong>{{ message["sender"] }}</strong><br>
-            <span class="muted">À : {{ message["recipient"] }}</span>
+    <dl class="message-meta">
+        <div class="avatar avatar-lg" aria-hidden="true">{{ message["sender"][0] }}</div>
+        <div class="meta-grid">
+            <dt>De</dt><dd><strong>{{ message["sender"] }}</strong></dd>
+            <dt>À</dt><dd>{{ message["recipient"] }}</dd>
+            <dt>Date</dt><dd><time datetime="{{ message['created_at'] }}">{{ message["created_at"]|long_date }}</time></dd>
         </div>
-        <time class="muted" datetime="{{ message['created_at'] }}">{{ message["created_at"][:16] }}</time>
-    </div>
+    </dl>
 
     <div class="message-body">{{ message["body"] }}</div>
 </article>

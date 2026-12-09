@@ -1,0 +1,124 @@
+{% extends "base.html" %}
+
+{% block title %}Monitoring{% endblock %}
+
+
+{% block content %}
+<div class="page-head">
+    <div>
+        <h1>Monitoring & sécurité</h1>
+        <p class="muted">Accès aux outils d'observabilité de la plateforme SecureMail.</p>
+    </div>
+    <a class="btn" href="/metrics" target="_blank" rel="noopener">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>
+        Voir /metrics
+    </a>
+</div>
+
+<section class="section" aria-labelledby="attacks-title">
+    <div class="section-head">
+        <h2 id="attacks-title">Attaques & tests de sécurité</h2>
+        {% if gate %}
+        <span class="verdict {{ 'verdict-ok' if gate.accepted else 'verdict-bad' }}" title="Rapports évalués : {{ gate.tools|join(', ') }}">
+            Security Gate : {{ "ACCEPTÉ" if gate.accepted else "BLOQUÉ" }}
+        </span>
+        {% else %}
+        <span class="verdict">Security Gate : <a href="{{ actions_url }}" target="_blank" rel="noopener">voir GitHub Actions</a></span> {#- nosemgrep: generic.html-templates.security.var-in-href.var-in-href (liens github.com validés dans security_evidence.py) #}
+        {% endif %}
+    </div>
+
+    <ul class="scenarios">
+        {% for s in scenarios %}
+        <li class="panel scenario">
+            <div class="scenario-head">
+                <h3>{{ s.name }}</h3>
+                <span class="state state-{{ s.status|lower }}">{{ s.status }}</span>
+            </div>
+            <dl class="scenario-meta">
+                <dt>Outil</dt><dd>{{ s.tool }}</dd>
+                <dt>Date</dt><dd>{{ s.date or "—" }}</dd>
+                {% if s.count is not none %}<dt>Événements</dt><dd><strong>{{ s.count }}</strong> {{ s.count_label }}</dd>{% endif %}
+            </dl>
+            {% if s.note %}<p class="scenario-note">{{ s.note }}</p>{% endif %}
+            <a class="btn" href="{{ url_for('proof', key=s.key) }}">Voir la preuve</a>
+        </li>
+        {% endfor %}
+    </ul>
+</section>
+
+<section class="section" aria-labelledby="events-title">
+    <div class="section-head">
+        <h2 id="events-title">Derniers événements de sécurité</h2>
+        <span class="muted">Source : Loki (72 h) et GitHub Actions</span>
+    </div>
+    <div class="panel table-wrap">
+        {% if events %}
+        <table class="table">
+            <thead><tr><th>Heure</th><th>Type</th><th>Source/IP</th><th>Cible</th><th>Résultat</th></tr></thead>
+            <tbody>
+                {% for e in events %}
+                <tr>
+                    <td class="nowrap">{{ e.time }}</td>
+                    <td>{{ e.type }}<br><span class="muted small">{{ e.detail }}</span></td>
+                    <td><code>{{ e.source }}</code></td>
+                    <td><code>{{ e.target }}</code></td>
+                    <td><span class="state state-{{ e.result|lower }}">{{ e.result }}</span></td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+        {% else %}
+        <div class="empty"><strong>Aucun événement</strong><p>Loki et GitHub Actions ne renvoient aucun événement de sécurité pour le moment.</p></div>
+        {% endif %}
+    </div>
+</section>
+
+<h2 class="section-title">Outils de monitoring</h2>
+<section class="cards" aria-label="État">
+    <div class="card">
+        <span class="card-label">État système</span>
+        <strong class="card-value {{ 'ok' if status.ok else 'warn' }}">{{ "Opérationnel" if status.ok else "Dégradé" }}</strong>
+    </div>
+    <div class="card">
+        <span class="card-label">Base de données</span>
+        <strong class="card-value {{ 'ok' if status.database else 'warn' }}">{{ "Disponible" if status.database else "Erreur" }}</strong>
+    </div>
+    <div class="card">
+        <span class="card-label">Cibles Prometheus actives</span>
+        <strong class="card-value">
+            {% if status.targets is not none %}{{ status.targets.values()|select|list|length }} / {{ status.targets|length }}{% else %}—{% endif %}
+        </strong>
+    </div>
+    <div class="card">
+        <span class="card-label">Connexions refusées</span>
+        <strong class="card-value{% if alerts %} warn{% endif %}">{{ alerts }}</strong>
+    </div>
+</section>
+
+<ul class="tools">
+    {% for tool in tools %}
+    {% set state = status.targets.get(tool.job) if tool.job and status.targets is not none else none %}
+    <li class="panel tool">
+        <div class="tool-head">
+            <span class="tool-icon"><svg viewBox="0 0 24 24" aria-hidden="true">
+                {%- if tool.icon == "chart" %}<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>
+                {%- elif tool.icon == "logs" %}<path d="M4 6h16M4 12h10M4 18h13"/>
+                {%- elif tool.icon == "shield" %}<path d="M12 2 4 5v6c0 5 3.4 9 8 11 4.6-2 8-6 8-11V5z"/><path d="m9 12 2 2 4-4"/>
+                {%- elif tool.icon == "target" %}<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/>
+                {%- else %}<path d="M3 5h18v14H3z"/><path d="m3 7 9 6 9-6"/>{% endif -%}
+            </svg></span>
+            <h2>{{ tool.name }}</h2>
+            {% if state is not none %}
+            <span class="pill {{ 'pill-ok' if state else 'pill-bad' }}">{{ "En ligne" if state else "Hors ligne" }}</span>
+            {% endif %}
+        </div>
+        <p class="muted">{{ tool.description }}</p>
+        {# URL fixée côté serveur (variables d'environnement, http/https vérifié dans app.py) #}
+        <a class="btn btn-primary" href="{{ tool.url }}" target="_blank" rel="noopener"> {#- nosemgrep: generic.html-templates.security.var-in-href.var-in-href #}
+            Ouvrir
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v6H4V6h6"/></svg>
+        </a>
+    </li>
+    {% endfor %}
+</ul>
+{% endblock %}

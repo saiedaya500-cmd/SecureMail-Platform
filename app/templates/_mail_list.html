@@ -1,0 +1,29 @@
+{# Liste de messages partagée par Réception, Envoyés et Corbeille. #}
+{% macro mail_list(messages, folder) %}
+<ul class="mail-list">
+    {% for message in messages %}
+    {% set outgoing = message["sender"] == session["user"] %}
+    {% set contact = message["recipient"] if outgoing else message["sender"] %}
+    {% set unread = folder == "inbox" and not message["is_read"] %}
+    <li>
+        <a class="mail{% if unread %} unread{% endif %}" href="{{ url_for('message', message_id=message['id']) }}">
+            <span class="avatar" aria-hidden="true">{{ contact[0] }}</span>
+            <span class="sender">
+                {% if unread %}<span class="dot-unread" aria-hidden="true"></span><span class="visually-hidden">Non lu : </span>{% endif %}
+                {% if outgoing and folder != "inbox" %}<span class="muted">À :</span> {% endif %}{{ contact }}
+            </span>
+            <span class="summary">
+                <span class="subject">{{ message["subject"] }}</span>
+                <span class="preview">{{ message["body"]|truncate(140) }}</span>
+            </span>
+            <time datetime="{{ message['created_at'] }}" title="{{ message['created_at']|long_date }}">{{ message["created_at"]|short_date }}</time>
+        </a>
+    </li>
+    {% endfor %}
+</ul>
+
+<div id="no-result" class="empty" role="status" hidden>
+    <strong>Aucun résultat</strong>
+    <p>Essayez un autre expéditeur, sujet ou mot du message.</p>
+</div>
+{% endmacro %}

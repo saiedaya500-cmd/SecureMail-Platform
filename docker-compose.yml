@@ -9,8 +9,18 @@ services:
       SECRET_KEY: "${SECRET_KEY:?Creez le fichier .env a partir de .env.example}"
       OTEL_SERVICE_NAME: securemail
       OTEL_EXPORTER_OTLP_ENDPOINT: http://tempo:4318
+      # État « System Operational » de l'interface (requête PromQL « up »).
+      PROMETHEUS_URL: http://prometheus:9090
+      # Preuves de sécurité de la page Monitoring (lecture seule).
+      LOKI_URL: http://loki:3100
+      MAILPIT_URL: http://mailpit:8025
+      REPORTS_DIR: /reports
+      GITHUB_REPO: saiedaya500-cmd/SecureMail-Platform
+      # Optionnel (lecture seule, dans .env) : affiche le contenu des artifacts des runs.
+      GITHUB_TOKEN: "${GITHUB_TOKEN:-}"
     volumes:
       - securemail-data:/data
+      - ./reports:/reports:ro
     mem_limit: 512m
     networks:
       - securemail-network

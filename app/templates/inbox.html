@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_mail_list.html" import mail_list with context %}
 
 {% block title %}Réception{% endblock %}
 
@@ -6,7 +7,7 @@
 <div class="page-head">
     <div>
         <h1>Boîte de réception</h1>
-        <p class="muted">{{ messages|length }} message{{ "s" if messages|length > 1 }}</p>
+        <p class="muted">{{ messages|length }} message{{ "s" if messages|length > 1 }}, dont {{ counts.unread }} non lu{{ "s" if counts.unread > 1 }}</p>
     </div>
 
     {% if messages %}
@@ -14,28 +15,28 @@
     {% endif %}
 </div>
 
+<section class="cards" aria-label="Résumé">
+    <div class="card">
+        <span class="card-label">Messages reçus</span>
+        <strong class="card-value">{{ counts.inbox }}</strong>
+    </div>
+    <div class="card">
+        <span class="card-label">Non lus</span>
+        <strong class="card-value">{{ counts.unread }}</strong>
+    </div>
+    <a class="card card-link" href="{{ url_for('monitoring') }}" title="Connexions refusées ou bloquées depuis le démarrage">
+        <span class="card-label">Alertes sécurité</span>
+        <strong class="card-value{% if alerts %} warn{% endif %}">{{ alerts }}</strong>
+    </a>
+    <a class="card card-link" href="{{ url_for('monitoring') }}">
+        <span class="card-label">État système</span>
+        <strong class="card-value {{ 'ok' if status.ok else 'warn' }}">{{ "Opérationnel" if status.ok else "Dégradé" }}</strong>
+    </a>
+</section>
+
 <div class="panel">
     {% if messages %}
-    <ul class="mail-list">
-        {% for message in messages %}
-        <li>
-            <a class="mail" href="{{ url_for('message', message_id=message['id']) }}">
-                <span class="avatar" aria-hidden="true">{{ message["sender"][0] }}</span>
-                <span class="sender">{{ message["sender"] }}</span>
-                <span class="summary">
-                    <span class="subject">{{ message["subject"] }}</span>
-                    <span class="preview">{{ message["body"]|truncate(140) }}</span>
-                </span>
-                <time datetime="{{ message['created_at'] }}">{{ message["created_at"][:16] }}</time>
-            </a>
-        </li>
-        {% endfor %}
-    </ul>
-
-    <div id="no-result" class="empty" role="status" hidden>
-        <strong>Aucun résultat</strong>
-        <p>Essayez un autre expéditeur, sujet ou mot du message.</p>
-    </div>
+    {{ mail_list(messages, "inbox") }}
     {% else %}
     <div class="empty">
         <strong>Aucun message</strong>
