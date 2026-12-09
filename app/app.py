@@ -217,7 +217,8 @@ def login():
         conn = get_db()
 
         user = conn.execute(
-            f"SELECT * FROM users WHERE username = '{username}'"
+            "SELECT * FROM users WHERE username = ?",
+            (username,),
         ).fetchone()
 
         conn.close()
