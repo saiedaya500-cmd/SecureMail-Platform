@@ -371,6 +371,8 @@ def public_url(name, default):
 GRAFANA_PUBLIC_URL = public_url("GRAFANA_PUBLIC_URL", "http://localhost:3000")
 PROMETHEUS_PUBLIC_URL = public_url("PROMETHEUS_PUBLIC_URL", "http://localhost:9090")
 MAILPIT_PUBLIC_URL = public_url("MAILPIT_PUBLIC_URL", "http://localhost:8026")
+CADVISOR_PUBLIC_URL = public_url("CADVISOR_PUBLIC_URL", "http://localhost:8080")
+PUSHGATEWAY_PUBLIC_URL = public_url("PUSHGATEWAY_PUBLIC_URL", "http://localhost:9091")
 
 
 def prometheus_targets():
@@ -1168,6 +1170,12 @@ def monitoring():
         "monitoring.html",
         tools=tools,
         alerts=security_alerts(),
+        # Cibles Prometheus : nom interne Docker (scrape) et adresse ouvrable depuis le navigateur.
+        endpoints=[
+            ("securemail", "http://securemail:5000/metrics", "/metrics"),
+            ("cadvisor", "http://cadvisor:8080/metrics", f"{CADVISOR_PUBLIC_URL.rstrip('/')}/metrics"),
+            ("security", "http://pushgateway:9091/metrics", f"{PUSHGATEWAY_PUBLIC_URL.rstrip('/')}/metrics"),
+        ],
         scenarios=build_scenarios(),
         events=recent_security_events(),
         gate=evidence.scanner_reports().get("gate"),

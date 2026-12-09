@@ -121,4 +121,27 @@
     </li>
     {% endfor %}
 </ul>
+
+<section class="section" aria-labelledby="endpoints-title">
+    <div class="section-head">
+        <h2 id="endpoints-title">Cibles collectées par Prometheus</h2>
+        <span class="muted small">Prometheus utilise les noms Docker internes ; ouvrez la colonne « Navigateur » depuis Windows.</span>
+    </div>
+    <div class="panel table-wrap">
+        <table class="table">
+            <thead><tr><th>Job</th><th>Adresse interne (Docker)</th><th>Navigateur</th><th>État</th></tr></thead>
+            <tbody>
+                {% for job, internal, public in endpoints %}
+                {% set up = status.targets.get(job) if status.targets is not none else none %}
+                <tr>
+                    <td><strong>{{ job }}</strong></td>
+                    <td><code>{{ internal }}</code></td>
+                    <td><a href="{{ public }}" target="_blank" rel="noopener">{{ public if public.startswith("http") else "http://localhost:5000" ~ public }} ↗</a> {#- nosemgrep: generic.html-templates.security.var-in-href.var-in-href (adresses fixées côté serveur, http/https vérifié) #}</td>
+                    <td>{% if up is none %}<span class="muted">—</span>{% else %}<span class="pill {{ 'pill-ok' if up else 'pill-bad' }}">{{ "UP" if up else "DOWN" }}</span>{% endif %}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</section>
 {% endblock %}

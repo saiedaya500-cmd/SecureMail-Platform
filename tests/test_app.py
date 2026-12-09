@@ -521,3 +521,10 @@ def test_csrf_token_is_stable_within_a_session(logged_in, monkeypatch):
 
     data = {"recipient": USER, "subject": "Stable", "body": "ok", "csrf_token": first}
     assert logged_in.post("/compose", data=data).status_code == 302
+
+
+def test_monitoring_lists_browser_addresses_of_targets(logged_in, reports):
+    page = logged_in.get("/monitoring").text
+    assert "http://cadvisor:8080/metrics" in page
+    assert 'href="http://localhost:8080/metrics"' in page
+    assert 'href="http://localhost:9091/metrics"' in page
