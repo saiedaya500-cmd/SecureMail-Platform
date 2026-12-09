@@ -7,7 +7,7 @@ import threading
 import time
 import urllib.parse
 import urllib.request
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from flask import (
     Flask,
@@ -19,11 +19,14 @@ from flask import (
     abort,
     flash,
 )
-from flask_wtf.csrf import CSRFProtect
+from flask_wtf.csrf import CSRFError, CSRFProtect, generate_csrf
+from itsdangerous import TimestampSigner, URLSafeTimedSerializer
+from werkzeug.exceptions import NotFound
 from werkzeug.security import generate_password_hash, check_password_hash
 from prometheus_client import REGISTRY, Counter
 from prometheus_flask_exporter import PrometheusMetrics
 
+import security_evidence as evidence
 from observability import TracedConnection, log_event, setup_observability, tracer
 
 
@@ -41,6 +44,36 @@ app.secret_key = os.environ.get("SECRET_KEY") or secrets.token_hex(32)
 app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
 app.config["WTF_CSRF_TIME_LIMIT"] = None  # le jeton reste valable toute la session
 CSRFProtect(app)
+
+
+class StableTimestampSigner(TimestampSigner):
+    """Horodatage fixe : le jeton signé ne change pas d'une seconde à l'autre."""
+
+    def get_timestamp(self):
+        return 0
+
+
+def stable_csrf_token():
+    """Jeton CSRF identique pour toute la session.
+
+    Flask-WTF signe le jeton avec l'heure à la seconde près : deux pages identiques
+    demandées à une seconde d'écart diffèrent, et ZAP prend cette différence pour
+    une injection SQL. Le jeton n'expire pas (WTF_CSRF_TIME_LIMIT = None), donc
+    l'horodatage n'apporte rien ; le jeton reste secret, signé avec SECRET_KEY et
+    lié à la session, et il est vérifié par Flask-WTF exactement comme avant.
+    """
+    generate_csrf()  # crée le secret de session si besoin
+    serializer = URLSafeTimedSerializer(
+        app.config.get("WTF_CSRF_SECRET_KEY") or app.secret_key,
+        salt="wtf-csrf-token",
+        signer=StableTimestampSigner,
+    )
+    return serializer.dumps(session[app.config.get("WTF_CSRF_FIELD_NAME", "csrf_token")])
+
+
+app.jinja_env.globals["csrf_token"] = stable_csrf_token
+# Flask-WTF injecte aussi csrf_token par un context processor : celui-ci passe après.
+app.context_processor(lambda: {"csrf_token": stable_csrf_token})
 
 # Expose automatiquement /metrics pour Prometheus.
 metrics = PrometheusMetrics(app)
@@ -67,6 +100,15 @@ LOGIN_WINDOW = 300  # secondes
 MAX_ATTEMPTS_PER_ACCOUNT = 5  # même adresse IP et même utilisateur
 MAX_ATTEMPTS_PER_IP = 20  # même adresse IP, tous utilisateurs confondus
 
+# Même message pour un mot de passe faux (401) et un blocage (429) : la page ne
+# varie pas selon l'état du limiteur (recommandation OWASP, et pas de faux
+# positif « SQL injection » de ZAP qui compare deux réponses successives).
+# Le blocage reste signalé par le code HTTP 429 et l'en-tête Retry-After.
+LOGIN_ERROR = (
+    "Connexion refusée : identifiants incorrects ou trop de tentatives. "
+    f"Après {MAX_ATTEMPTS_PER_ACCOUNT} échecs, réessayez dans {LOGIN_WINDOW // 60} minutes."
+)
+
 # Conservé en mémoire : remis à zéro au redémarrage de l'application.
 recent_attempts = []
 attempts_lock = threading.Lock()
@@ -85,6 +127,15 @@ def add_security_headers(response):
     response.headers["Referrer-Policy"] = "same-origin"
     response.headers["Permissions-Policy"] = "camera=(), geolocation=(), microphone=()"
     return response
+
+
+@app.errorhandler(CSRFError)
+def csrf_rejected(error):
+    log_event(
+        "csrf_rejected", logging.WARNING,
+        username=session.get("user", ""), ip=request.remote_addr, path=request.path,
+    )
+    return error.description, 400
 
 
 def register_attempt(ip, username):
@@ -481,7 +532,7 @@ def login():
         if not register_attempt(request.remote_addr, username):
             login_attempts.labels("blocked").inc()
             log_event("login_blocked", logging.WARNING, username=username, ip=request.remote_addr)
-            error = "Trop de tentatives. Réessayez dans quelques minutes."
+            error = LOGIN_ERROR
 
             return (
                 render_template("login.html", error=error),
@@ -510,7 +561,7 @@ def login():
 
         login_attempts.labels("failed").inc()
         log_event("login_failed", logging.WARNING, username=username, ip=request.remote_addr)
-        error = "Nom d'utilisateur ou mot de passe incorrect."
+        error = LOGIN_ERROR
 
         return render_template("login.html", error=error), 401
 
@@ -632,6 +683,22 @@ def delete_draft(draft_id):
     return redirect(url_for("drafts"))
 
 
+@app.errorhandler(OverflowError)
+def id_out_of_range(error):
+    """Identifiant trop grand pour SQLite (signalé par ZAP) : 404 au lieu d'une erreur 500."""
+    return NotFound().get_response()
+
+
+def log_idor(conn, message_id):
+    """Journalise l'accès à un message existant qui appartient à quelqu'un d'autre."""
+    exists = conn.execute("SELECT 1 FROM messages WHERE id = ?", (message_id,)).fetchone()
+    if exists is not None:
+        log_event(
+            "idor_blocked", logging.WARNING,
+            username=session["user"], ip=request.remote_addr, path=request.path,
+        )
+
+
 def find_message(conn, message_id):
     """Message visible par l'utilisateur, en tant que destinataire ou expéditeur."""
     return conn.execute(
@@ -660,6 +727,9 @@ def message(message_id):
     conn.close()
 
     if msg is None:
+        conn = get_db()
+        log_idor(conn, message_id)
+        conn.close()
         abort(404)
 
     user = session["user"]
@@ -687,6 +757,7 @@ def set_message_state(message_id, value, allowed):
     msg = find_message(conn, message_id)
 
     if msg is None:
+        log_idor(conn, message_id)
         conn.close()
         abort(404)
 
@@ -844,6 +915,211 @@ def compose():
     )
 
 
+# --- Attaques & tests de sécurité (page Monitoring) -------------------------
+
+# Tests automatisés réels (tests/test_app.py) qui valident chaque protection.
+SCENARIO_TESTS = {
+    "bruteforce": [
+        "test_brute_force_is_blocked", "test_many_usernames_from_one_ip_are_blocked",
+        "test_login_works_again_after_the_window", "test_successful_login_resets_failures",
+    ],
+    "sqli": ["test_login_resists_sql_injection"],
+    "xss": ["test_message_content_is_escaped", "test_security_headers_are_present"],
+    "csrf": [
+        "test_login_without_csrf_token_is_rejected", "test_message_requires_valid_csrf_token",
+        "test_login_form_contains_valid_csrf_token", "test_delete_requires_csrf_token",
+    ],
+    "idor": [
+        "test_message_of_another_user_is_hidden", "test_cannot_change_message_of_another_user",
+        "test_pages_require_login",
+    ],
+}
+
+EVENT_LABELS = {
+    "login_failed": ("Brute force", "Mot de passe incorrect", "DETECTED"),
+    "login_blocked": ("Brute force", "Compte bloqué (HTTP 429)", "BLOCKED"),
+    "csrf_rejected": ("CSRF", "Requête sans jeton valide (HTTP 400)", "BLOCKED"),
+    "idor_blocked": ("IDOR", "Message d'un autre utilisateur (HTTP 404)", "BLOCKED"),
+}
+
+TESTS_IN_CI = "Preuve disponible dans GitHub Actions : job « Tests automatisés »"
+
+
+def scenario_tests(key):
+    """[(nom du test, statut)] d'après reports/pytest.xml, ou None si absent."""
+    results = evidence.test_results()
+    if results is None:
+        return None
+    return [
+        (name, status)
+        for prefix in SCENARIO_TESTS.get(key, [])
+        for name, status in sorted(results["tests"].items())
+        if name == prefix or name.startswith(prefix + "[")
+    ]
+
+
+def tests_status(key):
+    tests = scenario_tests(key)
+    if not tests:
+        return None
+    return "PROTECTED" if all(status == "PASSED" for _, status in tests) else "FAILED"
+
+
+def events_of(events, *names):
+    return [event for event in events or [] if event["event"] in names]
+
+
+def build_scenarios():
+    events = evidence.loki_events()
+    reports = evidence.scanner_reports()
+    tests = evidence.test_results()
+    test_date = tests["date"] if tests else None
+    scenarios = []
+
+    def add(key, name, tool, status, date=None, count=None, count_label="", note=""):
+        scenarios.append({
+            "key": key, "name": name, "tool": tool, "status": status or "INCONNU",
+            "date": date, "count": count, "count_label": count_label, "note": note,
+        })
+
+    # Brute force : événements réels de Loki (ou compteurs Prometheus si Loki est absent).
+    if events is not None:
+        failed = events_of(events, "login_failed")
+        blocked = events_of(events, "login_blocked")
+        found = sorted(failed + blocked, key=lambda e: e["timestamp"], reverse=True)
+        status = "BLOCKED" if blocked else ("DETECTED" if failed else tests_status("bruteforce"))
+        add("bruteforce", "Brute Force", "Limiteur de connexions + Loki + alerte Grafana",
+            status, found[0]["time"] if found else test_date, len(found),
+            f"connexions refusées ({len(blocked)} bloquées) sur {evidence.LOKI_WINDOW_HOURS} h",
+            "" if found else "Aucune tentative dans Loki : protection validée par tests automatisés")
+    else:
+        count = security_alerts()
+        add("bruteforce", "Brute Force", "Limiteur de connexions + Prometheus",
+            "DETECTED" if count else tests_status("bruteforce"), test_date, count,
+            "connexions refusées depuis le démarrage", "Loki non configuré")
+
+    # Injection SQL : scénario réel du pipeline (branche demo-sqli-*).
+    runs = evidence.sqli_demo_runs()
+    demo = next((r for r in runs or [] if r["title"].startswith("DEMO:")), None)
+    if demo:
+        add("sqli", "SQL Injection", "Semgrep (SAST) + Security Gate",
+            "BLOCKED" if demo["conclusion"] == "failure" else demo["conclusion"].upper(),
+            demo["time"], None, "",
+            f"Faille volontaire sur {demo['branch']} : pipeline {demo['conclusion']}")
+    else:
+        add("sqli", "SQL Injection", "Semgrep (SAST) + Security Gate", tests_status("sqli"),
+            test_date, None, "",
+            "Preuve disponible dans GitHub Actions : branche demo-sqli-*, job « Security Gate »")
+
+    # XSS / CSRF / IDOR : tests automatisés, plus les refus réels journalisés.
+    for key, name, tool, event in (
+        ("xss", "XSS", "Échappement Jinja + Content-Security-Policy", None),
+        ("csrf", "CSRF", "Jeton Flask-WTF sur chaque formulaire", "csrf_rejected"),
+        ("idor", "IDOR / contrôle d'accès", "Vérification du propriétaire de chaque message", "idor_blocked"),
+    ):
+        found = events_of(events, event) if event else []
+        status = "BLOCKED" if found else tests_status(key)
+        note = "Protection validée par tests automatisés" if tests else TESTS_IN_CI
+        if found:
+            note = "Tentatives réelles refusées (Loki) + " + note.lower()
+        add(key, name, tool, status, found[0]["time"] if found else test_date,
+            len(found) if found else None, "tentatives refusées" if found else "", note)
+
+    # Scanners du pipeline : rapports réels dans reports/.
+    for key, name, tool, scanner in (
+        ("gitleaks", "Secret exposure", "Gitleaks", "Gitleaks"),
+        ("trivy", "Vulnerable dependencies", "Trivy (image Docker)", "Trivy"),
+        ("zap", "DAST", "OWASP ZAP", "ZAP"),
+    ):
+        report = reports.get(scanner)
+        if report is None:
+            add(key, name, tool, None, None, None, "",
+                f"Preuve disponible dans GitHub Actions : job « {tool} »")
+            continue
+        findings = report["findings"]
+        if key == "trivy":
+            count = report["severities"]["HIGH"] + report["severities"]["CRITICAL"]
+            label = f"HIGH/CRITICAL ({len(report['blocking'])} avec correctif = bloquantes)"
+        elif key == "zap":
+            count = len(findings)
+            label = f"alertes ({report['severities']['HIGH']} HIGH)"
+        else:
+            count = len(findings)
+            label = "secrets détectés"
+        add(key, name, tool, "DETECTED" if report["blocking"] else "PASS",
+            report["date"], count, label, f"Rapport {report['file']}")
+
+    return scenarios
+
+
+def recent_security_events(limit=15):
+    """Tableau « Derniers événements de sécurité » : Loki + runs du pipeline."""
+    rows = []
+    for event in evidence.loki_events() or []:
+        kind, detail, result = EVENT_LABELS[event["event"]]
+        rows.append({
+            "timestamp": event["timestamp"], "time": event["time"], "type": kind,
+            "source": event["ip"], "target": event["path"], "detail": detail, "result": result,
+        })
+    for run in evidence.sqli_demo_runs() or []:
+        stamp = datetime.strptime(run["time"], "%d/%m/%Y %H:%M:%S UTC")
+        rows.append({
+            "timestamp": stamp.replace(tzinfo=timezone.utc).timestamp(),
+            "time": run["time"],
+            "type": "SQL Injection (pipeline)", "source": f"commit {run['sha']}",
+            "target": "app/app.py", "detail": run["title"],
+            "result": "BLOCKED" if run["conclusion"] == "failure" else "PASS",
+        })
+    # Les derniers événements Loki, plus toujours les runs du scénario SQL injection.
+    pipeline_rows = [row for row in rows if row["type"].startswith("SQL")]
+    loki_rows = [row for row in rows if not row["type"].startswith("SQL")]
+    loki_rows.sort(key=lambda row: row["timestamp"], reverse=True)
+    rows = loki_rows[: limit - len(pipeline_rows)] + pipeline_rows
+    rows.sort(key=lambda row: row["timestamp"], reverse=True)
+    return rows
+
+
+@app.route("/monitoring/proof/<key>")
+def proof(key):
+    if login_required():
+        return redirect(url_for("login"))
+
+    scenario = next((s for s in build_scenarios() if s["key"] == key), None)
+    if scenario is None:
+        abort(404)
+
+    data = {"tests": scenario_tests(key)}
+    if key == "bruteforce":
+        events = evidence.loki_events()
+        data["events"] = events_of(events, "login_failed", "login_blocked") if events is not None else None
+        data["prometheus"] = {
+            result: int(REGISTRY.get_sample_value(
+                "securemail_login_attempts_total", {"result": result}) or 0)
+            for result in ("success", "failed", "blocked")
+        }
+        mails = evidence.mailpit_alerts()
+        data["mails"] = [m for m in mails if "Brute force" in m["subject"]] if mails is not None else None
+    elif key == "sqli":
+        data["runs"] = evidence.sqli_demo_runs()
+        data["semgrep"] = evidence.scanner_reports().get("Semgrep")
+    elif key in ("csrf", "idor"):
+        events = evidence.loki_events()
+        name = "csrf_rejected" if key == "csrf" else "idor_blocked"
+        data["events"] = events_of(events, name) if events is not None else None
+    elif key in ("gitleaks", "trivy", "zap"):
+        tool = {"gitleaks": "Gitleaks", "trivy": "Trivy", "zap": "ZAP"}[key]
+        data["report"] = evidence.scanner_reports().get(tool)
+        data["ci"] = evidence.latest_ci_run()
+
+    data["gate"] = evidence.scanner_reports().get("gate")
+    return render_template(
+        "proof.html",
+        scenario=scenario,
+        data=data,
+        actions_url=evidence.GITHUB_ACTIONS_URL,
+    )
+
+
 @app.route("/monitoring")
 def monitoring():
     if login_required():
@@ -892,6 +1168,10 @@ def monitoring():
         "monitoring.html",
         tools=tools,
         alerts=security_alerts(),
+        scenarios=build_scenarios(),
+        events=recent_security_events(),
+        gate=evidence.scanner_reports().get("gate"),
+        actions_url=evidence.GITHUB_ACTIONS_URL,
     )
 
 

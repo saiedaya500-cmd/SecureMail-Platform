@@ -1,0 +1,249 @@
+{% extends "base.html" %}
+
+{% block title %}Preuve : {{ scenario.name }}{% endblock %}
+
+{% macro missing(text) %}
+<p class="scenario-note">Preuve disponible dans GitHub Actions : {{ text }} —
+    <a href="{{ actions_url }}" target="_blank" rel="noopener">ouvrir GitHub Actions</a></p> {#- nosemgrep: generic.html-templates.security.var-in-href.var-in-href (liens github.com validés dans security_evidence.py) #}
+{% endmacro %}
+
+{% macro job_state(job) -%}
+{%- if job.conclusion == "success" -%}{{ "ACCEPTED" if job.gate else "SUCCESS" }}
+{%- elif job.conclusion == "failure" -%}{{ "BLOCKED" if job.gate else "FAILURE" }}
+{%- elif job.conclusion == "skipped" -%}SKIPPED
+{%- else -%}{{ (job.conclusion or "—")|upper }}{%- endif -%}
+{%- endmacro %}
+
+{% macro pipeline(run, scanner=None) %}
+<ol class="pipeline">
+    {% for job in run.jobs %}
+    <li class="job job-{{ job.conclusion }}{% if job.gate %} job-gate{% endif %}">
+        <span class="job-icon" aria-hidden="true">{{ "✓" if job.conclusion == "success" else ("✕" if job.conclusion == "failure" else "⏭") }}</span>
+        <strong class="job-name">{{ job.name }}</strong>
+        <span class="job-state">{{ job_state(job) }}</span>
+        {% if job.duration %}<span class="job-time">{{ job.duration }}</span>{% endif %}
+    </li>
+    {% endfor %}
+</ol>
+{% endmacro %}
+
+{% macro gate_reason(run, tools) %}
+{% set gate = run.jobs|selectattr("gate")|first %}
+<div class="reason {{ 'reason-bad' if gate and gate.conclusion == 'failure' else 'reason-ok' }}">
+    <p><strong>Security Gate — {{ job_state(gate) if gate else "—" }}</strong>
+    {% if gate and gate.failed_steps %}<br><span class="small">Étape en échec (GitHub Actions) : « {{ gate.failed_steps|join(", ") }} »</span>{% endif %}</p>
+    {% set ns = namespace(shown=false) %}
+    {% for tool in tools %}
+    {% set report = run.reports.get(tool) %}
+    {% if report %}
+    {% set ns.shown = true %}
+    <p class="small">Artifact <code>{{ tool|lower }}-report</code> : {{ report.findings|length }} résultat(s), {{ report.blocking|length }} bloquant(s).</p>
+    {% if report.blocking %}
+    <div class="table-wrap"><table class="table">
+        <thead><tr><th>Scanner</th><th>Règle / alerte</th><th>Fichier : ligne</th><th>Sévérité</th><th>Décision</th></tr></thead>
+        <tbody>{% for f in report.blocking %}
+        <tr><td>{{ f.tool }}</td><td><code>{{ f.name }}</code></td><td><code>{{ f.location }}</code></td>
+            <td><span class="sev sev-{{ f.severity|lower }}">{{ f.severity }}</span></td><td><span class="state state-blocked">BLOCKED</span></td></tr>
+        {% endfor %}</tbody>
+    </table></div>
+    {% endif %}
+    {% endif %}
+    {% endfor %}
+    {% if not ns.shown %}
+    {% set names = [] %}{% for t in tools %}{% set _ = names.append(t|lower ~ "-report") %}{% endfor %}
+    <p class="small muted">Détail des règles (scanner, règle, fichier, ligne, sévérité) : artifact(s)
+        {% for a in run.artifacts if a.name in names %}<code>{{ a.name }}</code> ({{ a.size }} octets){{ ", " if not loop.last }}{% else %}—{% endfor %}
+        publié(s) par ce run. Son contenu n'est lisible qu'avec un compte GitHub :
+        ajoutez <code>GITHUB_TOKEN</code> (lecture seule) dans <code>.env</code> pour l'afficher ici, ou ouvrez le run.</p>
+    {% endif %}
+</div>
+{% endmacro %}
+
+
+{% macro events_table(events) %}
+{% if events %}
+<div class="table-wrap">
+<table class="table">
+    <thead><tr><th>Horodatage</th><th>Événement</th><th>IP</th><th>Utilisateur</th><th>Cible</th><th>trace_id</th></tr></thead>
+    <tbody>
+    {% for e in events[:100] %}
+    <tr>
+        <td class="nowrap">{{ e.time }}</td>
+        <td><code>{{ e.event }}</code></td>
+        <td><code>{{ e.ip }}</code></td>
+        <td>{{ e.username }}</td>
+        <td><code>{{ e.path }}</code></td>
+        <td><code class="small">{{ e.trace_id[:16] }}</code></td>
+    </tr>
+    {% endfor %}
+    </tbody>
+</table>
+</div>
+{% if events|length > 100 %}<p class="muted small">100 derniers événements affichés sur {{ events|length }}.</p>{% endif %}
+{% elif events is none %}
+<p class="scenario-note">Loki n'est pas joignable depuis l'application.</p>
+{% else %}
+<p class="muted">Aucun événement dans Loki sur les 72 dernières heures.</p>
+{% endif %}
+{% endmacro %}
+
+{% block content %}
+<div class="page-head">
+    <a class="btn" href="{{ url_for('monitoring') }}">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>
+        Monitoring
+    </a>
+</div>
+
+<article class="panel proof">
+    <div class="scenario-head">
+        <h1>{{ scenario.name }}</h1>
+        <span class="state state-{{ scenario.status|lower }}">{{ scenario.status }}</span>
+    </div>
+    <dl class="scenario-meta">
+        <dt>Outil</dt><dd>{{ scenario.tool }}</dd>
+        <dt>Date</dt><dd>{{ scenario.date or "—" }}</dd>
+        {% if scenario.count is not none %}<dt>Événements</dt><dd><strong>{{ scenario.count }}</strong> {{ scenario.count_label }}</dd>{% endif %}
+    </dl>
+    {% if scenario.note %}<p class="scenario-note">{{ scenario.note }}</p>{% endif %}
+
+    {% if scenario.key == "bruteforce" %}
+        <h2>Événements réels dans Loki (login_failed / login_blocked)</h2>
+        {{ events_table(data.events) }}
+
+        <h2>Compteurs Prometheus depuis le démarrage</h2>
+        <p><code>securemail_login_attempts_total</code> : succès <strong>{{ data.prometheus.success }}</strong>,
+           échecs <strong>{{ data.prometheus.failed }}</strong>, bloquées <strong>{{ data.prometheus.blocked }}</strong></p>
+
+        <h2>Alertes e-mail « Brute force détecté » (Mailpit)</h2>
+        {% if data.mails %}
+        <ul class="plain">{% for m in data.mails %}<li><span class="nowrap">{{ m.time }}</span> — {{ m.subject }}</li>{% endfor %}</ul>
+        {% elif data.mails is none %}<p class="scenario-note">Mailpit n'est pas joignable depuis l'application.</p>
+        {% else %}<p class="muted">Aucun e-mail d'alerte brute force dans Mailpit.</p>{% endif %}
+
+    {% elif scenario.key == "sqli" %}
+        {% set runs = data.runs or [] %}
+        {% set before = runs|selectattr("kind", "equalto", "vulnerable")|first %}
+        {% set after = runs|selectattr("kind", "equalto", "fix")|first %}
+        {% if not runs %}
+        {{ missing("branche demo-sqli-*, job « Security Gate »") }}
+        {% endif %}
+
+        {% if before %}
+        <section class="stage stage-bad">
+            <h2>1. Avant correction — vulnérabilité volontaire</h2>
+            <p class="flow">SQL Injection introduite → Semgrep analyse → <strong>Security Gate ❌ BLOCKED</strong> → ZAP non exécuté</p>
+            <p class="small muted">Branche <code>{{ before.branch }}</code> · commit <code>{{ before.sha }}</code> · {{ before.time }} · « {{ before.title }} »</p>
+
+            {% for change in before.patch %}
+            <h3>Code sécurisé → Code volontairement vulnérable <span class="muted small">({{ change.file }}, diff réel du commit)</span></h3>
+            <div class="diff">
+                {% for line in change.removed %}<div class="diff-del"><span>−</span><code>{{ line }}</code></div>{% endfor %}
+                {% for line in change.added %}<div class="diff-add"><span>+</span><code>{{ line }}</code></div>{% endfor %}
+            </div>
+            {% endfor %}
+
+            <h3>Pipeline GitHub Actions réel (run #{{ before.id }})</h3>
+            {{ pipeline(before) }}
+            {{ gate_reason(before, ["Semgrep"]) }}
+            <a class="btn btn-danger" href="{{ before.url }}" target="_blank" rel="noopener">Voir le run complet sur GitHub Actions ↗</a> {#- nosemgrep: generic.html-templates.security.var-in-href.var-in-href (liens github.com validés dans security_evidence.py) #}
+        </section>
+        {% endif %}
+
+        {% if after %}
+        <section class="stage stage-ok">
+            <h2>2. Après correction — faille supprimée</h2>
+            <p class="flow">Vulnérabilité supprimée → scans réussis → <strong>Security Gate ✅ ACCEPTED</strong> → déploiement autorisé → ZAP exécuté</p>
+            <p class="small muted">Branche <code>{{ after.branch }}</code> · commit <code>{{ after.sha }}</code> · {{ after.time }} · « {{ after.title }} »</p>
+            <h3>Pipeline GitHub Actions réel (run #{{ after.id }})</h3>
+            {{ pipeline(after) }}
+            {{ gate_reason(after, ["Semgrep", "ZAP"]) }}
+            <a class="btn btn-primary" href="{{ after.url }}" target="_blank" rel="noopener">Voir le run complet sur GitHub Actions ↗</a> {#- nosemgrep: generic.html-templates.security.var-in-href.var-in-href (liens github.com validés dans security_evidence.py) #}
+        </section>
+        {% endif %}
+
+        <h2>Code actuel : rapport Semgrep local</h2>
+        {% if data.semgrep %}
+        <p>{{ data.semgrep.file }} ({{ data.semgrep.date }}) : <strong>{{ data.semgrep.findings|length }}</strong> résultat(s),
+           <strong>{{ data.semgrep.blocking|length }}</strong> bloquant(s).</p>
+        {% else %}{{ missing("job « SAST (Semgrep) »") }}{% endif %}
+
+    {% elif scenario.key in ("csrf", "idor") %}
+        <h2>Tentatives réelles refusées (Loki)</h2>
+        {{ events_table(data.events) }}
+
+    {% elif scenario.key in ("gitleaks", "trivy", "zap") %}
+        <h2>Rapport du scanner</h2>
+        {% set report = data.report %}
+        {% if report %}
+        <p>Fichier <code>{{ report.file }}</code> généré le {{ report.date }} —
+           <strong>{{ report.findings|length }}</strong> résultat(s), <strong>{{ report.blocking|length }}</strong> bloquant(s) selon la politique du Security Gate.</p>
+        <p class="small">
+            {% for sev in ["CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO", "UNKNOWN"] %}
+            <span class="sev">{{ sev }} : {{ report.severities[sev] }}</span>
+            {% endfor %}
+        </p>
+        {% set shown = report.findings if scenario.key != "trivy" else report.findings|selectattr("severity", "in", ["CRITICAL", "HIGH"])|list %}
+        {% if shown %}
+        <div class="table-wrap">
+        <table class="table">
+            <thead><tr><th>Gravité</th><th>{{ "Vulnérabilité" if scenario.key == "trivy" else "Alerte" }}</th><th>{{ "Paquet" if scenario.key == "trivy" else "Emplacement" }}</th><th>Bloquant</th></tr></thead>
+            <tbody>
+            {% for f in shown %}
+            <tr>
+                <td><span class="sev sev-{{ f.severity|lower }}">{{ f.severity }}</span></td>
+                <td>{{ f.name }}</td>
+                <td><code class="small">{{ f.location }}</code></td>
+                <td>{{ "OUI" if f.blocking else "non" }}</td>
+            </tr>
+            {% endfor %}
+            </tbody>
+        </table>
+        </div>
+        {% else %}
+        <p class="muted">Aucun résultat dans le rapport.</p>
+        {% endif %}
+        {% else %}
+        {{ missing("job « " ~ scenario.tool ~ " »") }}
+        {% endif %}
+
+        {% if data.ci %}
+        {% set tool = {"gitleaks": "Gitleaks", "trivy": "Trivy", "zap": "ZAP"}[scenario.key] %}
+        <section class="stage">
+            <h2>Dernier pipeline sur main — GitHub Actions (run #{{ data.ci.id }})</h2>
+            <p class="small muted">Commit <code>{{ data.ci.sha }}</code> · {{ data.ci.time }} · « {{ data.ci.title }} » · conclusion : <strong>{{ data.ci.conclusion }}</strong></p>
+            {{ pipeline(data.ci) }}
+            {% set report = data.ci.reports.get(tool) %}
+            {% set artifact = data.ci.artifacts|selectattr("name", "equalto", tool|lower ~ "-report")|first %}
+            {% if report %}
+            <p>Artifact <code>{{ tool|lower }}-report</code> de ce run : <strong>{{ report.findings|length }}</strong> résultat(s),
+               <strong>{{ report.blocking|length }}</strong> bloquant(s)
+               {% for sev in ["CRITICAL", "HIGH", "MEDIUM", "LOW"] %}· {{ sev }} {{ report.severities[sev] }} {% endfor %}</p>
+            {% elif artifact %}
+            <p class="small muted">Artifact <code>{{ artifact.name }}</code> ({{ artifact.size }} octets) publié par ce run ; contenu lisible avec <code>GITHUB_TOKEN</code> ou sur GitHub.</p>
+            {% endif %}
+            <a class="btn btn-primary" href="{{ data.ci.url }}" target="_blank" rel="noopener">Voir le run complet sur GitHub Actions ↗</a> {#- nosemgrep: generic.html-templates.security.var-in-href.var-in-href (liens github.com validés dans security_evidence.py) #}
+        </section>
+        {% endif %}
+    {% endif %}
+
+    <h2>Tests automatisés correspondants (reports/pytest.json)</h2>
+    {% if data.tests %}
+    <ul class="plain">
+        {% for name, result in data.tests %}
+        <li><span class="state state-{{ 'pass' if result == 'PASSED' else 'blocked' }}">{{ result }}</span> <code>{{ name }}</code></li>
+        {% endfor %}
+    </ul>
+    {% elif data.tests is none %}
+    {{ missing("job « Tests automatisés »") }}
+    {% else %}
+    <p class="muted">Ce contrôle est réalisé par le scanner, pas par un test unitaire.</p>
+    {% endif %}
+
+    {% if data.gate %}
+    <h2>Décision du Security Gate (rapports locaux)</h2>
+    <p><span class="verdict {{ 'verdict-ok' if data.gate.accepted else 'verdict-bad' }}">{{ "ACCEPTÉ" if data.gate.accepted else "BLOQUÉ" }}</span>
+       Rapports évalués : {{ data.gate.tools|join(", ") }}{% if data.gate.missing %} · absents : {{ data.gate.missing|join(", ") }}{% endif %}</p>
+    {% endif %}
+</article>
+{% endblock %}

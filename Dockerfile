@@ -12,6 +12,8 @@ RUN python -m pip install --no-cache-dir -r requirements.txt \
     && python -m pip uninstall -y setuptools wheel pip
 
 COPY app/ ./app/
+# Le Security Gate est réutilisé pour afficher sa décision dans la page Monitoring.
+COPY security/security_gate.py ./app/security_gate.py
 
 # L'application ne tourne pas en root. La base SQLite est dans /data, un volume persistant.
 RUN useradd --system --no-create-home securemail \

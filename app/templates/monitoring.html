@@ -15,6 +15,65 @@
     </a>
 </div>
 
+<section class="section" aria-labelledby="attacks-title">
+    <div class="section-head">
+        <h2 id="attacks-title">Attaques & tests de sécurité</h2>
+        {% if gate %}
+        <span class="verdict {{ 'verdict-ok' if gate.accepted else 'verdict-bad' }}" title="Rapports évalués : {{ gate.tools|join(', ') }}">
+            Security Gate : {{ "ACCEPTÉ" if gate.accepted else "BLOQUÉ" }}
+        </span>
+        {% else %}
+        <span class="verdict">Security Gate : <a href="{{ actions_url }}" target="_blank" rel="noopener">voir GitHub Actions</a></span> {#- nosemgrep: generic.html-templates.security.var-in-href.var-in-href (liens github.com validés dans security_evidence.py) #}
+        {% endif %}
+    </div>
+
+    <ul class="scenarios">
+        {% for s in scenarios %}
+        <li class="panel scenario">
+            <div class="scenario-head">
+                <h3>{{ s.name }}</h3>
+                <span class="state state-{{ s.status|lower }}">{{ s.status }}</span>
+            </div>
+            <dl class="scenario-meta">
+                <dt>Outil</dt><dd>{{ s.tool }}</dd>
+                <dt>Date</dt><dd>{{ s.date or "—" }}</dd>
+                {% if s.count is not none %}<dt>Événements</dt><dd><strong>{{ s.count }}</strong> {{ s.count_label }}</dd>{% endif %}
+            </dl>
+            {% if s.note %}<p class="scenario-note">{{ s.note }}</p>{% endif %}
+            <a class="btn" href="{{ url_for('proof', key=s.key) }}">Voir la preuve</a>
+        </li>
+        {% endfor %}
+    </ul>
+</section>
+
+<section class="section" aria-labelledby="events-title">
+    <div class="section-head">
+        <h2 id="events-title">Derniers événements de sécurité</h2>
+        <span class="muted">Source : Loki (72 h) et GitHub Actions</span>
+    </div>
+    <div class="panel table-wrap">
+        {% if events %}
+        <table class="table">
+            <thead><tr><th>Heure</th><th>Type</th><th>Source/IP</th><th>Cible</th><th>Résultat</th></tr></thead>
+            <tbody>
+                {% for e in events %}
+                <tr>
+                    <td class="nowrap">{{ e.time }}</td>
+                    <td>{{ e.type }}<br><span class="muted small">{{ e.detail }}</span></td>
+                    <td><code>{{ e.source }}</code></td>
+                    <td><code>{{ e.target }}</code></td>
+                    <td><span class="state state-{{ e.result|lower }}">{{ e.result }}</span></td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+        {% else %}
+        <div class="empty"><strong>Aucun événement</strong><p>Loki et GitHub Actions ne renvoient aucun événement de sécurité pour le moment.</p></div>
+        {% endif %}
+    </div>
+</section>
+
+<h2 class="section-title">Outils de monitoring</h2>
 <section class="cards" aria-label="État">
     <div class="card">
         <span class="card-label">État système</span>
