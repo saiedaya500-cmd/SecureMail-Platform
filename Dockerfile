@@ -8,12 +8,15 @@ WORKDIR /app
 COPY requirements.txt .
 
 # Les outils d'installation sont retirés ensuite : l'application n'en a pas besoin.
-RUN python -m pip install --no-cache-dir -r requirements.txt     && python -m pip uninstall -y setuptools wheel pip
+RUN python -m pip install --no-cache-dir -r requirements.txt \
+    && python -m pip uninstall -y setuptools wheel pip
 
 COPY app/ ./app/
 
-# L'application ne tourne pas en root. Elle doit pouvoir écrire sa base SQLite dans app/.
-RUN useradd --system --no-create-home securemail && chown securemail /app/app
+# L'application ne tourne pas en root. La base SQLite est dans /data, un volume persistant.
+RUN useradd --system --no-create-home securemail \
+    && mkdir /data && chown securemail /data
+ENV DATABASE_PATH=/data/securemail.db
 USER securemail
 
 EXPOSE 5000

@@ -166,6 +166,14 @@ def test_login_form_contains_valid_csrf_token(client, monkeypatch):
     assert client.post("/login", data=data).status_code == 302
 
 
+@pytest.mark.parametrize("path", ["/login", "/inbox", "/inconnue", "/static/style.css"])
+def test_security_headers_are_present(client, path):
+    headers = client.get(path).headers
+    assert "default-src 'self'" in headers["Content-Security-Policy"]
+    assert headers["X-Frame-Options"] == "DENY"
+    assert headers["X-Content-Type-Options"] == "nosniff"
+
+
 def test_metrics_are_exposed(client):
     client.get("/login")
     response = client.get("/metrics")

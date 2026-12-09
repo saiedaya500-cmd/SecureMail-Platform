@@ -1,0 +1,19 @@
+apiVersion: 1
+
+# Les e-mails d'alerte arrivent dans Mailpit (http://localhost:8026), une boîte de test locale.
+contactPoints:
+  - orgId: 1
+    name: SecureMail
+    receivers:
+      - uid: securemail-email
+        type: email
+        settings:
+          addresses: admin@securemail.local
+
+policies:
+  - orgId: 1
+    receiver: SecureMail
+    group_by: [alertname]
+    group_wait: 5s
+    group_interval: 30s
+    repeat_interval: 1h
