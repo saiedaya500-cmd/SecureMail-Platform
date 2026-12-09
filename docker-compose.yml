@@ -132,6 +132,13 @@ services:
   pushgateway:
     image: prom/pushgateway:v1.11.5
     container_name: securemail-pushgateway
+    # Les résultats des scans sont gardés sur disque : un redémarrage ne vide plus
+    # le dashboard de sécurité.
+    command:
+      - --persistence.file=/pushgateway/metrics
+      - --persistence.interval=30s
+    volumes:
+      - pushgateway-data:/pushgateway
     ports:
       - "127.0.0.1:9091:9091"
     mem_limit: 64m
@@ -165,6 +172,7 @@ services:
 
 volumes:
   securemail-data:
+  pushgateway-data:
   prometheus-data:
   grafana-data:
   loki-data:
